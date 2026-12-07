@@ -10,10 +10,10 @@ for tool in claude uv npm; do
   fi
 done
 
-if [ ! -d web/node_modules ]; then
+if [ ! -f web/node_modules/.package-lock.json ] || [ web/package-lock.json -nt web/node_modules/.package-lock.json ]; then
   (cd web && npm ci)
 fi
-if [ ! -f web/dist/index.html ] || [ -n "$(find web/src web/index.html web/package.json -newer web/dist/index.html)" ]; then
+if [ ! -f web/dist/index.html ] || [ -n "$(find web/src web/index.html web/package.json web/package-lock.json web/vite.config.js -newer web/dist/index.html)" ]; then
   (cd web && npm run build)
 fi
 
