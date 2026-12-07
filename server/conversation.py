@@ -129,3 +129,38 @@ def to_events(message) -> list[dict]:
             "cost_usd": message.total_cost_usd,
         }]
     return []
+
+
+def history_parts(messages) -> list[dict]:
+    """A saved session as [{"role": "You" | "Claude", "parts": [...]}]. Transcripts are Claude Code's internal
+    format: anything unexpected is skipped, never raised."""
+    entries, tools = [], {}
+
+    def claude_parts() -> list:
+        if not entries or entries[-1]["role"] != "Claude":
+            entries.append({"role": "Claude", "parts": []})
+        return entries[-1]["parts"]
+
+    for m in messages:
+        content = m.message.get("content") if isinstance(m.message, dict) else None
+        if m.parent_tool_use_id is not None or not isinstance(content, (str, list)):
+            continue
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else [b for b in content if isinstance(b, dict)]
+        texts = [b["text"] for b in blocks if b.get("type") == "text" and isinstance(b.get("text"), str)]
+        if m.type == "user":
+            for b in blocks:
+                part = tools.get(b.get("tool_use_id")) if b.get("type") == "tool_result" else None
+                if part:
+                    part.update(status="error" if b.get("is_error") else "done", output=tool_output(b.get("content")))
+            if texts:
+                entries.append({"role": "You", "parts": [{"kind": "text", "text": "\n".join(texts)}]})
+        elif m.type == "assistant":
+            for b in blocks:
+                if b.get("type") == "text" and isinstance(b.get("text"), str):
+                    claude_parts().append({"kind": "text", "text": b["text"]})
+                elif b.get("type") == "tool_use" and isinstance(b.get("id"), str) and isinstance(b.get("name"), str):
+                    tool_input = b.get("input") if isinstance(b.get("input"), dict) else {}
+                    tools[b["id"]] = {"kind": "tool", "id": b["id"], "name": b["name"],
+                                      "summary": summarize_tool(b["name"], tool_input), "status": "done", "output": ""}
+                    claude_parts().append(tools[b["id"]])
+    return entries

@@ -1,11 +1,11 @@
 import json
 
 import pytest
-from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, TextBlock, ToolResultBlock, ToolUseBlock, UserMessage
+from claude_agent_sdk import AssistantMessage, SessionMessage, ResultMessage, SystemMessage, TextBlock, ToolResultBlock, ToolUseBlock, UserMessage
 from claude_agent_sdk.types import StreamEvent
 
 import conversation
-from conversation import (build_options, global_config_path, is_trusted, resolve_start_mode, summarize_tool, to_events,
+from conversation import (build_options, global_config_path, history_parts, is_trusted, resolve_start_mode, summarize_tool, to_events,
                           tool_output)
 
 
@@ -179,3 +179,38 @@ def test_options_pass_stderr_callback():
         pass
     o = build_options(cwd="/tmp", claude_path="/usr/bin/claude", permission_mode="default", resume=None, on_stderr=f)
     assert o.stderr is f
+
+
+def session_message(type, content, **kw):
+    return SessionMessage(type=type, uuid="u", session_id="s", message={"role": type, "content": content}, **kw)
+
+
+def test_history_parts():
+    messages = [
+        session_message("user", "hi"),
+        session_message("assistant", [{"type": "text", "text": "Let me look"},
+                                      {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]),
+        session_message("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "a.py"}]),
+        SessionMessage(type="assistant", uuid="u", session_id="s", message=None),
+        session_message("assistant", [{"type": "tool_use", "id": "t9", "name": "Read", "input": {}}], parent_tool_use_id="t1"),
+        session_message("assistant", [{"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "Done"}]),
+    ]
+    assert history_parts(messages) == [
+        {"role": "You", "parts": [{"kind": "text", "text": "hi"}]},
+        {"role": "Claude", "parts": [
+            {"kind": "text", "text": "Let me look"},
+            {"kind": "tool", "id": "t1", "name": "Bash", "summary": "ls", "status": "done", "output": "a.py"},
+            {"kind": "text", "text": "Done"}]},
+    ]
+
+
+def test_history_marks_failed_tools_and_skips_garbage():
+    messages = [
+        session_message("assistant", [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "x"}}]),
+        session_message("user", [{"type": "tool_result", "tool_use_id": "t1", "content": "boom", "is_error": True},
+                                 {"type": "tool_result", "tool_use_id": "unknown", "content": "?"}]),
+        session_message("user", 42), session_message("user", [None, "x", {"type": "text"}]),
+        session_message("assistant", [{"type": "tool_use", "id": 3, "name": None, "input": "?"}]),
+    ]
+    assert history_parts(messages) == [{"role": "Claude", "parts": [
+        {"kind": "tool", "id": "t1", "name": "Bash", "summary": "x", "status": "error", "output": "boom"}]}]

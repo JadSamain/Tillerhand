@@ -1,19 +1,21 @@
 import asyncio
 import json
 import shutil
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import anyio
-from claude_agent_sdk import ClaudeSDKClient, list_sessions
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from claude_agent_sdk import ClaudeSDKClient, get_session_messages, list_sessions
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from conversation import build_options, global_config_path, is_trusted, resolve_start_mode, to_events, user_config_dir
+from conversation import (build_options, global_config_path, history_parts, is_trusted, resolve_start_mode, to_events,
+                          user_config_dir)
 
 CLAUDE_PATH: str | None = None
 make_client = ClaudeSDKClient
@@ -61,6 +63,34 @@ def projects():
             latest[session.cwd] = max(latest.get(session.cwd, 0), session.last_modified)
     found = [{"path": path, "last_used": used} for path, used in latest.items() if Path(path).is_dir()]
     return sorted(found, key=lambda p: p["last_used"], reverse=True)[:50]
+
+
+def require_folder(cwd: str | None) -> Path:
+    path = folder(cwd)
+    if path is None:
+        raise HTTPException(400, "cwd must be the absolute path of an existing folder")
+    return path
+
+
+@app.get("/api/sessions")
+def sessions(cwd: str | None = None):
+    found = list_sessions(directory=str(require_folder(cwd)), limit=100)
+    return [{"id": s.session_id, "title": (s.custom_title or s.summary or s.first_prompt or "Untitled")[:120],
+             "last_used": s.last_modified}
+            for s in sorted(found, key=lambda s: s.last_modified, reverse=True)]
+
+
+@app.get("/api/sessions/{session_id}")
+def session(session_id: str, cwd: str | None = None):
+    directory = str(require_folder(cwd))
+    try:
+        session_id = str(uuid.UUID(session_id))
+    except ValueError:
+        raise HTTPException(400, "invalid session id") from None
+    messages = get_session_messages(session_id, directory=directory)
+    if not messages:
+        raise HTTPException(404, "no such conversation in this folder")
+    return history_parts(messages)
 
 
 async def receive_json(ws: WebSocket) -> dict | None:

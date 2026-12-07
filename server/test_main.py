@@ -3,7 +3,7 @@ import json
 import time
 
 import pytest
-from claude_agent_sdk import ResultMessage, SDKSessionInfo, SystemMessage
+from claude_agent_sdk import ResultMessage, SDKSessionInfo, SessionMessage, SystemMessage
 from claude_agent_sdk.types import StreamEvent
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -341,3 +341,43 @@ def test_server_refuses_to_start_without_claude(monkeypatch):
     with pytest.raises(RuntimeError, match="claude not found"):
         with TestClient(main.app):
             pass
+
+
+SESSION_ID = "550e8400-e29b-41d4-a716-446655440000"
+
+
+def test_sessions_list(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_list(**kw):
+        calls.append(kw)
+        return [SDKSessionInfo(session_id="a", summary="Sum", last_modified=1),
+                SDKSessionInfo(session_id="b", summary="Sum", custom_title="Mine", last_modified=9),
+                SDKSessionInfo(session_id="c", summary="", first_prompt="x" * 300, last_modified=5),
+                SDKSessionInfo(session_id="d", summary="", last_modified=3)]
+
+    monkeypatch.setattr(main, "list_sessions", fake_list)
+    assert client.get("/api/sessions", params={"cwd": str(tmp_path)}).json() == [
+        {"id": "b", "title": "Mine", "last_used": 9}, {"id": "c", "title": "x" * 120, "last_used": 5},
+        {"id": "d", "title": "Untitled", "last_used": 3}, {"id": "a", "title": "Sum", "last_used": 1}]
+    assert calls == [{"directory": str(tmp_path.resolve()), "limit": 100}]
+    assert client.get("/api/sessions").status_code == 400
+    assert client.get("/api/sessions", params={"cwd": str(tmp_path / "missing")}).status_code == 400
+
+
+def test_session_messages(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "get_session_messages", lambda session_id, directory: [
+        SessionMessage(type="user", uuid="u", session_id=session_id, message={"role": "user", "content": "hi"})]
+        if session_id == SESSION_ID else [])
+    cwd = {"cwd": str(tmp_path)}
+    assert client.get(f"/api/sessions/{SESSION_ID}", params=cwd).json() == [{"role": "You", "parts": [{"kind": "text", "text": "hi"}]}]
+    assert client.get("/api/sessions/..x", params=cwd).status_code == 400
+    assert client.get("/api/sessions/..%2Fx", params=cwd).status_code in (400, 404)
+    assert client.get(f"/api/sessions/{SESSION_ID.replace('5', '6')}", params=cwd).status_code == 404
+    assert client.get(f"/api/sessions/{SESSION_ID}", params={"cwd": "relative"}).status_code == 400
+
+
+def test_sessions_refuse_foreign_origin(tmp_path):
+    origin = {"origin": "http://evil.test"}
+    assert client.get("/api/sessions", params={"cwd": str(tmp_path)}, headers=origin).status_code == 403
+    assert client.get(f"/api/sessions/{SESSION_ID}", params={"cwd": str(tmp_path)}, headers=origin).status_code == 403
