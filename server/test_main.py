@@ -43,6 +43,9 @@ class FakeClient:
         self.permission_calls = []  # [(tool, input)]: the turn asks can_use_tool for each before its result
         self.mode_blocks = False
         self.permission_results = []
+        self.unprompted = []  # what Claude Code sends on its own after a turn, as when a background command ends
+        self.exits = False  # Claude Code exits after the first turn
+        self.sent = asyncio.Queue()
 
     async def connect(self):
         for line in self.connect_stderr:
@@ -56,6 +59,17 @@ class FakeClient:
         if self.fail_query:
             raise self.fail_query
         self.queries.append(text)
+        self.sent.put_nowait(text)
+
+    async def receive_messages(self):
+        while True:
+            await self.sent.get()
+            async for message in self.receive_response():
+                yield message
+            if self.exits:
+                return
+            for message in self.unprompted:
+                yield message
 
     async def receive_response(self):
         for line in self.stderr_lines:
@@ -252,16 +266,41 @@ def test_non_bool_trust_is_refused(tmp_path, fake, config_dir):
     assert fake.options is None
 
 
-def test_turn_without_result_reports_error(tmp_path, fake):
-    fake.script = SCRIPT[:2]
+def test_claude_code_exiting_mid_turn_reports_error(tmp_path, fake):
+    fake.script, fake.exits = SCRIPT[:2], True
     with client.websocket_connect(WS) as ws:
         ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
         ws.send_json({"type": "message", "text": "hi"})
         assert [ws.receive_json()["type"] for _ in range(2)] == ["ready", "text"]
-        assert ws.receive_json() == {"type": "error", "message": "Claude Code ended the turn without a result",
-                                     "ends_turn": True}
+        assert ws.receive_json() == {"type": "error", "message": "Claude Code stopped unexpectedly", "ends_turn": True}
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+    assert fake.disconnected
+
+
+def test_reply_claude_code_starts_on_its_own_is_shown_at_once(tmp_path, fake):
+    # A background command that ends makes Claude Code reply unprompted, with a result of its own.
+    fake.unprompted = SCRIPT
+    with client.websocket_connect(WS) as ws:
+        start_turn(ws, tmp_path)
+        assert ws.receive_json()["type"] == "result"
+        assert [ws.receive_json()["type"] for _ in range(4)] == ["ready", "reply_started", "text", "result"]
+        fake.unprompted = []
         ws.send_json({"type": "message", "text": "again"})
-        assert ws.receive_json()["type"] == "ready"
+        assert [ws.receive_json()["type"] for _ in range(3)] == ["ready", "text", "result"]
+    assert fake.queries == ["hi", "again"]
+
+
+def test_stop_works_on_a_reply_claude_code_started(tmp_path, fake):
+    fake.unprompted = SCRIPT[:2]  # a long unprompted reply: no result until stopped
+    with client.websocket_connect(WS) as ws:
+        start_turn(ws, tmp_path)
+        assert [ws.receive_json()["type"] for _ in range(4)] == ["result", "ready", "reply_started", "text"]
+        ws.send_json({"type": "stop"})
+        deadline = time.monotonic() + 1
+        while fake.interrupts == 0 and time.monotonic() < deadline:
+            time.sleep(0.01)
+    assert fake.interrupts == 1
 
 
 def test_closing_tab_mid_turn_disconnects_client(tmp_path, fake):

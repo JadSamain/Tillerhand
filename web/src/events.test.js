@@ -160,3 +160,17 @@ test('only the denials the user made on a card are left out of the blocked list'
   // A denial without an id is always shown.
   assert.deepEqual(apply(denied, { type: 'result', denied: ['Bash'] }).at(-1).denied, ['Bash'])
 })
+
+test('a reply Claude Code starts on its own after a finished one gets its own block', () => {
+  const done = apply(start(), { type: 'text', text: 'first' }, { type: 'result' })
+  const after = apply(done, { type: 'reply_started' }, { type: 'text', text: 'second' }, { type: 'result' })
+  assert.equal(after.length, 3)
+  assert.deepEqual(after[1].parts, [{ kind: 'text', text: 'first' }])
+  assert.deepEqual(after[2].parts, [{ kind: 'text', text: 'second' }])
+  assert.equal(after[2].done, true)
+})
+
+test('a result with no reply running changes nothing', () => {
+  const done = apply(start(), { type: 'text', text: 'first' }, { type: 'result' })
+  assert.equal(apply(done, { type: 'result', error: 'late' }), done)
+})

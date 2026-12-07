@@ -146,18 +146,38 @@ async def forward_notices(ws: WebSocket, notices: asyncio.Queue):
             await send(ws, {"type": "notice", "text": line})
 
 
-async def run_turn(ws: WebSocket, client, text: str, turn: dict):
-    """One turn: query, then forward events until the SDK's response ends (it must be drained, even after Stop)."""
+# Events that mean Claude Code is replying; "ready" and "mode_changed" also come with every turn's start.
+REPLY_EVENTS = {"text", "tool", "tool_result"}
+
+
+def new_turn() -> dict:
+    return {"stopped": False, "interrupt": None}
+
+
+async def read_replies(ws: WebSocket, client, state: dict):
+    """The one reader of Claude Code's output, for the whole conversation.
+
+    Claude Code also replies on its own, with a result of its own, when a background command ends:
+    reading one response per message would leave that reply, and every later one, a message behind.
+    """
     try:
-        await client.query(text)
-        async for sdk_message in client.receive_response():
+        async for sdk_message in client.receive_messages():
             for event in to_events(sdk_message):
                 if event["type"] == "result":
-                    turn["finished"] = True
-                    event["stopped"] = turn["stopped"]
+                    turn, state["turn"] = state["turn"], None
+                    event["stopped"] = bool(turn and turn["stopped"])
+                elif event["type"] in REPLY_EVENTS and state["turn"] is None:
+                    state["turn"] = new_turn()
+                    await send(ws, {"type": "reply_started"})
                 await send(ws, event)
-        if not turn["finished"]:
-            await send_error(ws, "Claude Code ended the turn without a result", ends_turn=True)
+        await refuse(ws, "Claude Code stopped unexpectedly", 1011)
+    except Exception as exc:
+        await refuse(ws, str(exc) or type(exc).__name__, 1011)
+
+
+async def send_query(ws: WebSocket, client, text: str):
+    try:
+        await client.query(text)
     except Exception as exc:
         await refuse(ws, str(exc) or type(exc).__name__, 1011)
 
@@ -223,21 +243,23 @@ async def conversation(ws: WebSocket):
         except Exception as exc:
             return await refuse(ws, str(exc) or type(exc).__name__, 1011)
         await send(ws, {"type": "started", "cwd": str(cwd), "permission_mode": mode, "ignored_setting": ignored})
+        state = {"turn": None}  # the reply running now, if any: from the user's message or started by Claude Code
+        tasks.add(asyncio.create_task(read_replies(ws, client, state)))
 
         # This coroutine keeps reading the browser while a turn runs, so Stop and a closed tab are seen at once.
-        turn = None
         while True:
             message = await receive_json(ws)
             if message is None:
                 await send_error(ws, "invalid message: expected a JSON object")
                 continue
-            running = turn is not None and not turn["task"].done()
+            turn = state["turn"]
+            running = turn is not None
             if message.get("type") == "stop":
                 # Every Stop denies what is pending, even while an earlier interrupt is still running.
                 if running:
                     await broker.close_all("stopped")
                 # In its own task, so the browser is still read (a closed tab seen) while Claude Code stops.
-                if running and not turn["finished"] and (turn["interrupt"] is None or turn["interrupt"].done()):
+                if running and (turn["interrupt"] is None or turn["interrupt"].done()):
                     turn["stopped"] = True
                     turn["interrupt"] = asyncio.create_task(interrupt(ws, client))
                     tasks.add(turn["interrupt"])
@@ -267,9 +289,9 @@ async def conversation(ws: WebSocket):
             if running:
                 await send_error(ws, "a reply is already running")
                 continue
-            turn = {"stopped": False, "finished": False, "interrupt": None}
-            turn["task"] = asyncio.create_task(run_turn(ws, client, text, turn))
-            tasks.add(turn["task"])
+            state["turn"] = new_turn()
+            # In its own task, so the browser is still read while Claude Code takes the message.
+            tasks.add(asyncio.create_task(send_query(ws, client, text)))
     except WebSocketDisconnect:
         pass
     finally:

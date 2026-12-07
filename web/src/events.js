@@ -36,9 +36,11 @@ function blocked(reply, event) {
 }
 
 const lastIsReply = (messages) => messages.at(-1)?.role === 'Claude'
+const replyRunning = (messages) => lastIsReply(messages) && !messages.at(-1).done
 
+// After a finished reply, what comes next is a new one: Claude Code also replies on its own (a background command ended).
 function updateReply(messages, change) {
-  if (!lastIsReply(messages)) messages = [...messages, { role: 'Claude', parts: [] }]
+  if (!replyRunning(messages)) messages = [...messages, { role: 'Claude', parts: [] }]
   return [...messages.slice(0, -1), change(messages.at(-1))]
 }
 
@@ -79,6 +81,7 @@ export function applyEvent(messages, event) {
       // Its request has not arrived yet: remember the close for it.
       return updateReply(messages, (reply) => ({ ...reply, earlyClosed: { ...reply.earlyClosed, [event.id]: event.reason } }))
     case 'result':
+      if (!replyRunning(messages)) return messages
       return updateReply(messages, (reply) => ({
         ...reply,
         parts: closeTools(reply.parts, event.stopped ? 'stopped' : 'done'),

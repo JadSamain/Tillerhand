@@ -51,6 +51,9 @@ export function useConversation(cwd, resumeId) {
           leaving = true // the server closes the socket next; that is expected
           setUntrusted(event.cwd)
           setStatus('closed')
+        } else if (event.type === 'reply_started') {
+          // Claude Code replies on its own (a background command ended): show Stop until its result.
+          setStatus((s) => (s === 'idle' ? 'busy' : s))
         } else if (event.type === 'notice') {
           setNotices((list) => [...list, event.text].slice(-MAX_NOTICES))
         } else {
