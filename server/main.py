@@ -75,7 +75,7 @@ def require_folder(cwd: str | None) -> Path:
 @app.get("/api/sessions")
 def sessions(cwd: str | None = None):
     found = list_sessions(directory=str(require_folder(cwd)), limit=100)
-    return [{"id": s.session_id, "title": (s.custom_title or s.summary or s.first_prompt or "Untitled")[:120],
+    return [{"id": s.session_id, "title": (s.custom_title or s.first_prompt or s.summary or "Untitled")[:120],
              "last_used": s.last_modified}
             for s in sorted(found, key=lambda s: s.last_modified, reverse=True)]
 

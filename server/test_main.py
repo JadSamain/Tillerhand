@@ -351,7 +351,8 @@ def test_sessions_list(tmp_path, monkeypatch):
 
     def fake_list(**kw):
         calls.append(kw)
-        return [SDKSessionInfo(session_id="a", summary="Sum", last_modified=1),
+        return [SDKSessionInfo(session_id="a", summary="Latest", first_prompt="First", last_modified=1),
+                SDKSessionInfo(session_id="e", summary="Sum", last_modified=0),
                 SDKSessionInfo(session_id="b", summary="Sum", custom_title="Mine", last_modified=9),
                 SDKSessionInfo(session_id="c", summary="", first_prompt="x" * 300, last_modified=5),
                 SDKSessionInfo(session_id="d", summary="", last_modified=3)]
@@ -359,7 +360,8 @@ def test_sessions_list(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "list_sessions", fake_list)
     assert client.get("/api/sessions", params={"cwd": str(tmp_path)}).json() == [
         {"id": "b", "title": "Mine", "last_used": 9}, {"id": "c", "title": "x" * 120, "last_used": 5},
-        {"id": "d", "title": "Untitled", "last_used": 3}, {"id": "a", "title": "Sum", "last_used": 1}]
+        {"id": "d", "title": "Untitled", "last_used": 3}, {"id": "a", "title": "First", "last_used": 1},
+        {"id": "e", "title": "Sum", "last_used": 0}]
     assert calls == [{"directory": str(tmp_path.resolve()), "limit": 100}]
     assert client.get("/api/sessions").status_code == 400
     assert client.get("/api/sessions", params={"cwd": str(tmp_path / "missing")}).status_code == 400

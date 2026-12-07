@@ -214,3 +214,19 @@ def test_history_marks_failed_tools_and_skips_garbage():
     ]
     assert history_parts(messages) == [{"role": "Claude", "parts": [
         {"kind": "tool", "id": "t1", "name": "Bash", "summary": "x", "status": "error", "output": "boom"}]}]
+
+
+def test_history_shows_interrupted_turns_as_stopped():
+    messages = [
+        session_message("user", "count"),
+        session_message("assistant", [{"type": "text", "text": "1"}]),
+        session_message("user", [{"type": "text", "text": "[Request interrupted by user]"}]),
+        session_message("user", "again"),
+        session_message("user", "[Request interrupted by user for tool use]"),
+    ]
+    assert history_parts(messages) == [
+        {"role": "You", "parts": [{"kind": "text", "text": "count"}]},
+        {"role": "Claude", "parts": [{"kind": "text", "text": "1"}], "stopped": True},
+        {"role": "You", "parts": [{"kind": "text", "text": "again"}]},
+        {"role": "Claude", "parts": [], "stopped": True},
+    ]

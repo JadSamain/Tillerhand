@@ -131,6 +131,10 @@ def to_events(message) -> list[dict]:
     return []
 
 
+# The marker Claude Code saves as a user message when a turn is stopped.
+INTERRUPTED = "[Request interrupted by user"
+
+
 def history_parts(messages) -> list[dict]:
     """A saved session as [{"role": "You" | "Claude", "parts": [...]}]. Transcripts are Claude Code's internal
     format: anything unexpected is skipped, never raised."""
@@ -152,7 +156,10 @@ def history_parts(messages) -> list[dict]:
                 part = tools.get(b.get("tool_use_id")) if b.get("type") == "tool_result" else None
                 if part:
                     part.update(status="error" if b.get("is_error") else "done", output=tool_output(b.get("content")))
-            if texts:
+            if texts and texts[0].startswith(INTERRUPTED):
+                claude_parts()
+                entries[-1]["stopped"] = True
+            elif texts:
                 entries.append({"role": "You", "parts": [{"kind": "text", "text": "\n".join(texts)}]})
         elif m.type == "assistant":
             for b in blocks:
