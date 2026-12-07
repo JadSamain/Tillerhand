@@ -6,14 +6,16 @@ export default function History({ cwd, onPick }) {
 
   useEffect(() => {
     fetch(`/api/sessions?cwd=${encodeURIComponent(cwd)}`)
-      .then((r) => (r.ok ? r.json() : []))
-      .then(setSessions, () => setSessions([]))
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText))))
+      .then(setSessions, () => setSessions('error'))
   }, [cwd])
 
   return (
     <section className="history" aria-label="Past conversations">
       {sessions === null ? (
         <p>Loading…</p>
+      ) : sessions === 'error' ? (
+        <p className="error">Past conversations could not be loaded.</p>
       ) : sessions.length === 0 ? (
         <p>No past conversations in this folder.</p>
       ) : (

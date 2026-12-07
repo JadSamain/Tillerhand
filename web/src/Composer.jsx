@@ -1,7 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 export default function Composer({ onSend, onStop, busy, disabled }) {
   const [input, setInput] = useState('')
+
+  // Escape stops a running reply wherever the focus is.
+  useEffect(() => {
+    if (!busy) return
+    const onKey = (e) => { if (e.key === 'Escape') onStop() }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [busy, onStop])
 
   function send(e) {
     e.preventDefault()
@@ -21,7 +29,6 @@ export default function Composer({ onSend, onStop, busy, disabled }) {
         onChange={(e) => setInput(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) send(e)
-          if (e.key === 'Escape' && busy) onStop()
         }}
       />
       {busy ? (

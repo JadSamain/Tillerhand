@@ -70,7 +70,8 @@ export default function App() {
       <header>
         <h1>Tillerhand</h1>
         <code className="cwd" title={info?.cwd ?? cwd}>{info?.cwd ?? cwd}</code>
-        <button type="button" aria-pressed={showHistory} onClick={() => setShowHistory((v) => !v)}>History</button>
+        <button type="button" aria-pressed={showHistory} disabled={status === 'busy'} title={status === 'busy' ? 'Stop the reply first' : undefined}
+          onClick={() => setShowHistory((v) => !v)}>History</button>
         {!failedToOpen && <button type="button" onClick={newChat}>New chat</button>}
         <button type="button" onClick={() => choose(null)}>Change folder</button>
       </header>

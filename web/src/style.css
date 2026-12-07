@@ -37,3 +37,4 @@ button { font: inherit; padding: 0.4rem 1rem; white-space: nowrap; }
 .history li button { width: 100%; display: flex; justify-content: space-between; gap: 1rem; text-align: left; margin-bottom: 0.25rem; }
 .history li span { overflow-wrap: anywhere; }
 .history li small { opacity: 0.7; white-space: nowrap; }
+.tool.stopped summary span { opacity: 0.6; }

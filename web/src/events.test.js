@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addUserMessage, applyEvent } from './events.js'
+import { addUserMessage, applyEvent, isTurnOver } from './events.js'
 
 const apply = (messages, ...events) => events.reduce(applyEvent, messages)
 const start = () => addUserMessage([], 'hi')
@@ -65,4 +65,25 @@ test('inputs are never mutated', () => {
     { type: 'result', denied: [], stopped: false },
     { type: 'error', message: 'e' })
   assert.deepEqual(before, frozen)
+})
+
+test('only a result or a turn-ending error ends the turn', () => {
+  assert.equal(isTurnOver({ type: 'result', denied: [], stopped: false }), true)
+  assert.equal(isTurnOver({ type: 'error', message: 'Claude Code ended the turn without a result', ends_turn: true }), true)
+  assert.equal(isTurnOver({ type: 'error', message: 'a reply is already running', ends_turn: false }), false)
+  assert.equal(isTurnOver({ type: 'error', message: 'could not stop: x', ends_turn: false }), false)
+  assert.equal(isTurnOver({ type: 'text', text: 'a' }), false)
+})
+
+const running = () => apply(start(),
+  { type: 'tool', id: 't1', name: 'Bash', summary: 'ls' },
+  { type: 'tool', id: 't2', name: 'Read', summary: 'a.py' },
+  { type: 'tool_result', id: 't2', is_error: true, output: 'boom' })
+const statuses = (m) => m.at(-1).parts.map((p) => p.status)
+
+test('tools still running when the turn ends are closed', () => {
+  assert.deepEqual(statuses(apply(running(), { type: 'result', denied: [], stopped: true })), ['stopped', 'error'])
+  assert.deepEqual(statuses(apply(running(), { type: 'result', denied: [], stopped: false })), ['done', 'error'])
+  assert.deepEqual(statuses(apply(running(), { type: 'error', message: 'x', ends_turn: true })), ['done', 'error'])
+  assert.deepEqual(statuses(apply(running(), { type: 'error', message: 'x', ends_turn: false })), ['running', 'error'])
 })

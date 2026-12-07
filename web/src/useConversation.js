@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { addUserMessage, applyEvent } from './events.js'
+import { addUserMessage, applyEvent, isTurnOver } from './events.js'
 
 const MAX_NOTICES = 200
 
@@ -50,8 +50,8 @@ export function useConversation(cwd, resumeId) {
           setNotices((list) => [...list, event.text].slice(-MAX_NOTICES))
         } else {
           setMessages((list) => applyEvent(list, event))
-          if (event.type === 'result') setStatus('idle')
-          if (event.type === 'error') setStatus((s) => (s === 'busy' ? 'idle' : s))
+          // A refused request ("a reply is already running") leaves the running reply, and its Stop button, in place.
+          if (isTurnOver(event)) setStatus((s) => (s === 'busy' ? 'idle' : s))
         }
       }
       ws.onclose = () => {

@@ -1,6 +1,6 @@
-import Markdown from './Markdown.jsx'
+import Markdown from './markdown.js'
 
-const MARKERS = { running: '…', done: '✓', error: '✗' }
+const MARKERS = { running: '…', done: '✓', error: '✗', stopped: '■' }
 
 function Part({ part, role }) {
   if (part.kind === 'tool') {

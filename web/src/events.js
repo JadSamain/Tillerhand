@@ -4,6 +4,11 @@ export function addUserMessage(messages, text) {
   return [...messages, { role: 'You', parts: [{ kind: 'text', text }] }, { role: 'Claude', parts: [] }]
 }
 
+export const isTurnOver = (event) => event.type === 'result' || (event.type === 'error' && Boolean(event.ends_turn))
+
+// Tools still running when the turn ends will never get a result.
+const closeTools = (parts, status) => parts.map((p) => (p.kind === 'tool' && p.status === 'running' ? { ...p, status } : p))
+
 const lastIsReply = (messages) => messages.at(-1)?.role === 'Claude'
 
 function updateReply(messages, change) {
@@ -34,6 +39,7 @@ export function applyEvent(messages, event) {
     case 'result':
       return updateReply(messages, (reply) => ({
         ...reply,
+        parts: closeTools(reply.parts, event.stopped ? 'stopped' : 'done'),
         done: true,
         stopped: Boolean(event.stopped),
         denied: event.denied ?? [],
@@ -42,7 +48,11 @@ export function applyEvent(messages, event) {
       }))
     case 'error':
       return lastIsReply(messages)
-        ? updateReply(messages, (reply) => ({ ...reply, error: [reply.error, event.message].filter(Boolean).join('\n') }))
+        ? updateReply(messages, (reply) => ({
+          ...reply,
+          parts: event.ends_turn ? closeTools(reply.parts, 'done') : reply.parts,
+          error: [reply.error, event.message].filter(Boolean).join('\n'),
+        }))
         : [...messages, { role: 'Claude', parts: [], error: event.message }]
     default:
       return messages
