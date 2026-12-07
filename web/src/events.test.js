@@ -90,46 +90,73 @@ test('tools still running when the turn ends are closed', () => {
 
 const request = (id = 'p1') => ({
   type: 'permission_request', id, tool: 'Bash', kind: 'tool', summary: 'ls', input: { command: 'ls' },
-  title: null, description: null, reason: 'needs approval', blocked_path: null,
+  title: null, description: null, reason: 'needs approval', blocked_path: null, truncated: [], tool_use_id: `t-${id}`,
 })
-const permission = (id = 'p1', state = 'pending') => ({
+const permission = (id = 'p1', state = 'pending', extra = {}) => ({
   kind: 'permission', id, tool: 'Bash', requestKind: 'tool', summary: 'ls', input: { command: 'ls' },
-  title: null, description: null, reason: 'needs approval', blocked_path: null, state,
+  title: null, description: null, reason: 'needs approval', blocked_path: null, truncated: [], tool_use_id: `t-${id}`,
+  state, ...extra,
 })
+const closed = (id, reason) => ({ type: 'permission_closed', id, reason })
 
 test('a permission request adds a pending part after the current text', () => {
   const m = apply(start(), { type: 'text', text: 'Let me look' }, request())
   assert.deepEqual(m.at(-1).parts, [{ kind: 'text', text: 'Let me look' }, permission()])
 })
 
-test('answerPermission sets the state of that request only', () => {
+test('answering marks that request sending; answered makes it final as sent', () => {
   const before = apply(start(), request('p1'), request('p2'))
   const snapshot = structuredClone(before)
   const m = answerPermission(before, 'p2', 'allowed')
-  assert.deepEqual(m.at(-1).parts, [permission('p1'), permission('p2', 'allowed')])
+  assert.deepEqual(m.at(-1).parts, [permission('p1'), permission('p2', 'sending', { sent: 'allowed' })])
   assert.deepEqual(before, snapshot)
+  const done = apply(answerPermission(m, 'p1', 'denied'), closed('p1', 'answered'), closed('p2', 'answered'))
+  assert.deepEqual(done.at(-1).parts.map((p) => p.state), ['denied', 'allowed'])
+})
+
+test('an error about a sent answer puts the card back to pending with the error', () => {
+  const sent = answerPermission(apply(start(), request()), 'p1', 'allowed')
+  const m = apply(sent, { type: 'error', message: 'answers must answer the questions', ends_turn: false, permission_id: 'p1' })
+  assert.equal(m.at(-1).parts[0].state, 'pending')
+  assert.equal(m.at(-1).parts[0].error, 'answers must answer the questions')
+  assert.equal(m.at(-1).error, undefined)
+  const again = answerPermission(m, 'p1', 'allowed')
+  assert.equal(again.at(-1).parts[0].error, undefined)
+})
+
+test('a close that arrives before its request is remembered', () => {
+  const m = apply(start(), closed('p1', 'timeout'), request('p1'))
+  assert.equal(m.at(-1).parts[0].state, 'expired')
 })
 
 test('a request closed by timeout expires; by stop or close it is cancelled', () => {
-  const m = apply(start(), request('p1'), request('p2'),
-    { type: 'permission_closed', id: 'p1', reason: 'timeout' },
-    { type: 'permission_closed', id: 'p2', reason: 'stopped' })
-  assert.deepEqual(m.at(-1).parts.map((p) => p.state), ['expired', 'cancelled'])
+  const m = apply(start(), request('p1'), request('p2'), request('p3'), request('p4'),
+    closed('p1', 'timeout'), closed('p2', 'stopped'), closed('p3', 'closed'), closed('p4', 'cancelled'))
+  assert.deepEqual(m.at(-1).parts.map((p) => p.state), ['expired', 'cancelled', 'cancelled', 'cancelled'])
 })
 
 test('the end of a turn cancels requests still pending', () => {
-  const answered = answerPermission(apply(start(), request('p1'), request('p2')), 'p1', 'denied')
-  const snapshot = structuredClone(answered)
-  const m = apply(answered, { type: 'result', denied: [] })
-  assert.deepEqual(m.at(-1).parts.map((p) => p.state), ['denied', 'cancelled'])
+  const answered = apply(answerPermission(apply(start(), request('p1'), request('p2'), request('p3')), 'p1', 'denied'),
+    closed('p1', 'answered'))
+  const sending = answerPermission(answered, 'p3', 'allowed')
+  const snapshot = structuredClone(sending)
+  const m = apply(sending, { type: 'result', denied: [] })
+  assert.deepEqual(m.at(-1).parts.map((p) => p.state), ['denied', 'cancelled', 'cancelled'])
   const e = apply(apply(start(), request()), { type: 'error', message: 'boom', ends_turn: true })
   assert.equal(e.at(-1).parts[0].state, 'cancelled')
   const kept = apply(apply(start(), request()), { type: 'error', message: 'bad answer', ends_turn: false })
   assert.equal(kept.at(-1).parts[0].state, 'pending')
-  assert.deepEqual(answered, snapshot)
+  assert.deepEqual(sending, snapshot)
 })
 
-test('a tool the user denied on a card is not listed again as blocked', () => {
-  const m = apply(answerPermission(apply(start(), request()), 'p1', 'denied'), { type: 'result', denied: ['Bash', 'Write'] })
+test('only the denials the user made on a card are left out of the blocked list', () => {
+  const denied = apply(answerPermission(apply(start(), request('p1'), request('p2')), 'p1', 'denied'),
+    closed('p1', 'answered'), closed('p2', 'stopped'))
+  const m = apply(denied, { type: 'result', denied: ['Bash', 'Write'], denied_ids: { 't-p1': 'Bash', 'w1': 'Write' } })
   assert.deepEqual(m.at(-1).denied, ['Write'])
+  // Another Bash call blocked by a settings rule still shows.
+  const other = apply(denied, { type: 'result', denied: ['Bash'], denied_ids: { 't-p1': 'Bash', 'b2': 'Bash' } })
+  assert.deepEqual(other.at(-1).denied, ['Bash'])
+  // A denial without an id is always shown.
+  assert.deepEqual(apply(denied, { type: 'result', denied: ['Bash'] }).at(-1).denied, ['Bash'])
 })

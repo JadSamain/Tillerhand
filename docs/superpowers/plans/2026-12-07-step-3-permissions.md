@@ -119,7 +119,7 @@ Server → browser:
   - `kind === "question"`: one fieldset per question (`header`, `question`), radios or checkboxes (`multiSelect`) from `options` (`label` + `description`), plus an "Other" choice with a text field; **Send answers** (disabled until every question has an answer) and **Dismiss** (deny).
   - `kind === "plan"`: the plan (`input.plan`) through the Markdown component; **Approve, normal mode** (`mode: "default"`), **Approve, accept edits** (`mode: "acceptEdits"`), **Keep planning** (deny, with the optional note).
   - Once not `pending`, the card shows its outcome ("Allowed", "Denied", "Expired after 10 minutes", "Cancelled") and no buttons.
-  - The first button of a newly pending card gets focus; all controls are keyboard reachable.
+  - A newly pending card never moves the focus to an approving button: if the user is typing in a text field (input, textarea, contenteditable) the focus stays there; otherwise the card container (`tabIndex={-1}`, labelled by its heading) gets the focus. All controls are keyboard reachable.
 - Header: a `<select>` "Mode" with Normal (`default`), Accept edits (`acceptEdits`), Plan (`plan`), reflecting `mode`; changing it calls `setMode`. The ignored-setting notice from step 1 stays.
 - `Thread` renders permission parts with `PermissionCard`; the "Blocked (no permission)" line stays for denials that never reached the user.
 

@@ -23,6 +23,7 @@ In a conversation:
 - Warnings Claude Code prints are kept apart, in a folded "Claude Code warnings" line.
 - **History** lists the folder's past conversations; pick one to see it and continue it.
 - When Claude Code needs your approval, a card shows exactly what will happen (the command, the edit as removed and added lines, the file to write, or the tool's input) with **Allow** and **Deny**; a denial can carry a note for Claude. Nothing runs without your answer. Claude's questions get a card with their choices, and a finished plan gets **Approve, normal mode**, **Approve, accept edits** or **Keep planning**.
+- Every parameter of a request is shown; running outside the sandbox is flagged as a warning. A request too large to show in full can only be denied, except a large file write, whose content is shown cut.
 - A request left unanswered for 10 minutes, or still pending when you press Stop or close the tab, is denied.
 - The **Mode** selector switches the conversation between Normal, Accept edits and Plan at any time. Your own permission rules still apply first: what your settings already allow or deny never shows a card.
 

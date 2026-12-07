@@ -6,18 +6,34 @@ export function addUserMessage(messages, text) {
 
 export const isTurnOver = (event) => event.type === 'result' || (event.type === 'error' && Boolean(event.ends_turn))
 
-// Tools still running when the turn ends will never get a result; requests still pending will never be answered.
+// Tools still running when the turn ends will never get a result; requests still open will never be answered.
 const closeTools = (parts, status) => parts.map((p) =>
   p.kind === 'tool' && p.status === 'running' ? { ...p, status }
-    : p.kind === 'permission' && p.state === 'pending' ? { ...p, state: 'cancelled' } : p)
+    : p.kind === 'permission' && (p.state === 'pending' || p.state === 'sending') ? { ...p, state: 'cancelled' } : p)
 
-const setPermission = (messages, id, state) => messages.map((m) =>
-  m.parts.some((p) => p.kind === 'permission' && p.id === id)
-    ? { ...m, parts: m.parts.map((p) => (p.kind === 'permission' && p.id === id ? { ...p, state } : p)) }
-    : m)
+const hasPermission = (m, id) => m.parts.some((p) => p.kind === 'permission' && p.id === id)
 
-// The user answered a card: 'allowed' or 'denied'.
-export const answerPermission = (messages, id, state) => setPermission(messages, id, state)
+const updatePermission = (messages, id, change) => messages.map((m) => (hasPermission(m, id)
+  ? { ...m, parts: m.parts.map((p) => (p.kind === 'permission' && p.id === id ? change(p) : p)) }
+  : m))
+
+// A card is final only once the server closed its request; 'answered' means as the user sent it.
+const closedState = (reason, part) =>
+  reason === 'answered' ? part.sent ?? 'cancelled' : reason === 'timeout' ? 'expired' : 'cancelled'
+
+// The user answered a card ('allowed' or 'denied'): it waits for the server, buttons disabled.
+export const answerPermission = (messages, id, sent) =>
+  updatePermission(messages, id, ({ error, ...p }) => ({ ...p, state: 'sending', sent }))
+
+// Denials the user made on a card are already shown there; others (settings rules, Stop) stay listed.
+function blocked(reply, event) {
+  const onCards = new Set(reply.parts.filter((p) => p.kind === 'permission' && p.state === 'denied').map((p) => p.tool_use_id))
+  const ids = Object.entries(event.denied_ids ?? {})
+  return (event.denied ?? []).filter((name) => {
+    const mine = ids.filter(([, tool]) => tool === name)
+    return mine.length === 0 || mine.some(([id]) => !onCards.has(id))
+  })
+}
 
 const lastIsReply = (messages) => messages.at(-1)?.role === 'Claude'
 
@@ -47,29 +63,37 @@ export function applyEvent(messages, event) {
           p.kind === 'tool' && p.id === event.id ? { ...p, status: event.is_error ? 'error' : 'done', output: event.output } : p),
       }))
     case 'permission_request':
-      return updateReply(messages, (reply) => ({
-        ...reply,
-        parts: [...reply.parts, {
+      return updateReply(messages, (reply) => {
+        const part = {
           kind: 'permission', id: event.id, tool: event.tool, requestKind: event.kind, summary: event.summary,
           input: event.input, title: event.title, description: event.description, reason: event.reason,
-          blocked_path: event.blocked_path, state: 'pending',
-        }],
-      }))
+          blocked_path: event.blocked_path, truncated: event.truncated ?? [], tool_use_id: event.tool_use_id,
+        }
+        const early = reply.earlyClosed?.[event.id]
+        return { ...reply, parts: [...reply.parts, { ...part, state: early ? closedState(early, part) : 'pending' }] }
+      })
     case 'permission_closed':
-      // The server's word wins, even over a click that raced it.
-      return setPermission(messages, event.id, event.reason === 'timeout' ? 'expired' : 'cancelled')
+      if (messages.some((m) => hasPermission(m, event.id))) {
+        return updatePermission(messages, event.id, (p) => ({ ...p, state: closedState(event.reason, p) }))
+      }
+      // Its request has not arrived yet: remember the close for it.
+      return updateReply(messages, (reply) => ({ ...reply, earlyClosed: { ...reply.earlyClosed, [event.id]: event.reason } }))
     case 'result':
       return updateReply(messages, (reply) => ({
         ...reply,
         parts: closeTools(reply.parts, event.stopped ? 'stopped' : 'done'),
         done: true,
         stopped: Boolean(event.stopped),
-        // Denials the user made on a card are already shown there.
-        denied: (event.denied ?? []).filter((name) => !reply.parts.some((p) => p.kind === 'permission' && p.tool === name)),
+        denied: blocked(reply, event),
         // A stopped turn ends with an "error" result from Claude Code; it is not one for the user.
         ...(event.error && !event.stopped && { error: event.error }),
       }))
     case 'error':
+      // A refused answer: that card is open again, with the error on it.
+      if (event.permission_id && !event.ends_turn) {
+        return updatePermission(messages, event.permission_id,
+          (p) => (p.state === 'sending' ? { ...p, state: 'pending', error: event.message } : p))
+      }
       return lastIsReply(messages)
         ? updateReply(messages, (reply) => ({
           ...reply,

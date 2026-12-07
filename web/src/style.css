@@ -55,3 +55,6 @@ button { font: inherit; padding: 0.4rem 1rem; white-space: nowrap; }
 .permission .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.5rem; }
 .permission .note { flex: 1; min-width: 12rem; padding: 0.3rem; }
 .permission .outcome { font-weight: bold; opacity: 0.8; }
+.permission .badge { display: inline-block; margin-right: 0.5rem; padding: 0.1rem 0.5rem; border: 1px solid #8886; border-radius: 1rem; font-size: 0.85rem; }
+.permission .danger { padding: 0.4rem 0.6rem; border-radius: 0.25rem; background: #d332; color: inherit; font-weight: bold; }
+.permission:focus { outline: 2px solid #e9a620; }

@@ -103,8 +103,8 @@ export function useConversation(cwd, resumeId) {
 
   const isOpen = () => socket.current?.readyState === WebSocket.OPEN
 
-  // payload: {allow, message?, mode?, answers?}. The card shows the answer at once; the server may still
-  // close the request (timeout) if the answer came too late.
+  // payload: {allow, message?, mode?, answers?}. The card waits ('sending') until the server closes the
+  // request (answered, or timeout if the answer came too late) or refuses the answer.
   function answer(id, payload) {
     if (!isOpen()) return
     socket.current.send(JSON.stringify({ type: 'permission', id, ...payload }))
