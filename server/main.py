@@ -15,8 +15,9 @@ from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.websockets import WebSocketState
 
-from conversation import (build_options, global_config_path, history_parts, is_trusted, resolve_start_mode, to_events,
+from conversation import (ALLOWED_MODES, build_options, global_config_path, history_parts, is_trusted, resolve_start_mode, to_events,
                           user_config_dir)
+from permissions import PermissionBroker
 
 CLAUDE_PATH: str | None = None
 make_client = ClaudeSDKClient
@@ -171,7 +172,7 @@ async def interrupt(ws: WebSocket, client):
 @app.websocket("/api/ws")
 async def conversation(ws: WebSocket):
     await ws.accept()
-    client = None
+    client = broker = None
     tasks: set[asyncio.Task] = set()
     try:
         start = await receive_json(ws)
@@ -202,8 +203,13 @@ async def conversation(ws: WebSocket):
             # The SDK may call this from another thread; asyncio queues are not thread-safe.
             loop.call_soon_threadsafe(notices.put_nowait, line)
 
+        async def set_mode(new_mode: str):
+            await client.set_permission_mode(new_mode)
+            await send(ws, {"type": "mode_changed", "permission_mode": new_mode})
+
+        broker = PermissionBroker(send=lambda event: send(ws, event), set_mode=set_mode)
         client = make_client(build_options(cwd=str(cwd), claude_path=CLAUDE_PATH, permission_mode=mode, resume=resume,
-                                           on_stderr=on_stderr))
+                                           on_stderr=on_stderr, can_use_tool=broker.can_use_tool))
         # Forwarding starts before connect(): warnings often explain why Claude Code failed to start.
         tasks.add(asyncio.create_task(forward_notices(ws, notices)))
         try:
@@ -224,8 +230,24 @@ async def conversation(ws: WebSocket):
                 # In its own task, so the browser is still read (a closed tab seen) while Claude Code stops.
                 if running and not turn["finished"] and (turn["interrupt"] is None or turn["interrupt"].done()):
                     turn["stopped"] = True
+                    await broker.close_all("stopped")
                     turn["interrupt"] = asyncio.create_task(interrupt(ws, client))
                     tasks.add(turn["interrupt"])
+                continue
+            if message.get("type") == "permission":
+                error_text = await broker.answer(message)
+                if error_text is not None:
+                    await send_error(ws, error_text)
+                continue
+            if message.get("type") == "mode":
+                new_mode = message.get("permission_mode")
+                if not isinstance(new_mode, str) or new_mode not in ALLOWED_MODES:
+                    await send_error(ws, f"permission mode not allowed: {new_mode}")
+                    continue
+                try:
+                    await set_mode(new_mode)
+                except Exception as exc:
+                    await send_error(ws, f"could not change mode: {exc}")
                 continue
             if message.get("type") != "message":
                 await send_error(ws, f"unknown message type: {message.get('type')}")
@@ -243,10 +265,13 @@ async def conversation(ws: WebSocket):
     except WebSocketDisconnect:
         pass
     finally:
-        for task in tasks:
-            task.cancel()
         # Shielded: if this handler is itself cancelled, cleanup must still finish.
         with anyio.CancelScope(shield=True):
+            # First: a request left unanswered is denied, never left hanging (sends are no-ops once closed).
+            if broker is not None:
+                await broker.close_all("closed")
+            for task in tasks:
+                task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             # Closing the tab must not leave a claude process behind.
             if client is not None:

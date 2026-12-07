@@ -3,11 +3,15 @@
 import json
 import os
 import sys
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 
-from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ResultMessage, StreamEvent, SystemMessage,
-                              ToolResultBlock, ToolUseBlock, UserMessage)
+from claude_agent_sdk import (AssistantMessage, CanUseToolShadowedWarning, ClaudeAgentOptions, ResultMessage, StreamEvent,
+                              SystemMessage, ToolResultBlock, ToolUseBlock, UserMessage)
+
+# Calls the user's settings or mode already allow never reach can_use_tool: that is wanted, not a problem.
+warnings.filterwarnings("ignore", category=CanUseToolShadowedWarning)
 
 # Never bypassPermissions, dontAsk or auto: Tillerhand must not weaken Claude Code's safety.
 ALLOWED_MODES = frozenset({"default", "acceptEdits", "plan"})
@@ -87,7 +91,7 @@ def tool_output(content) -> str:
 
 
 def build_options(*, cwd: str, claude_path: str, permission_mode: str, resume: str | None,
-                  on_stderr: Callable[[str], None] | None = None) -> ClaudeAgentOptions:
+                  on_stderr: Callable[[str], None] | None = None, can_use_tool=None) -> ClaudeAgentOptions:
     return ClaudeAgentOptions(
         cwd=cwd,
         cli_path=claude_path,  # the machine's own claude, never the CLI bundled in the SDK
@@ -97,6 +101,7 @@ def build_options(*, cwd: str, claude_path: str, permission_mode: str, resume: s
         setting_sources=["user", "project", "local"],
         include_partial_messages=True,
         stderr=on_stderr,
+        can_use_tool=can_use_tool,  # asked only when Claude Code would prompt; no allowed_tools on purpose
     )
 
 

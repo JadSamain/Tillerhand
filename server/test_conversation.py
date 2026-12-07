@@ -181,6 +181,12 @@ def test_options_pass_stderr_callback():
     assert o.stderr is f
 
 
+def test_build_options_passes_can_use_tool():
+    async def f(name, input, context): ...
+    o = build_options(cwd="/tmp", claude_path="/usr/bin/claude", permission_mode="default", resume=None, can_use_tool=f)
+    assert o.can_use_tool is f and o.allowed_tools == []
+
+
 def session_message(type, content, **kw):
     return SessionMessage(type=type, uuid="u", session_id="s", message={"role": type, "content": content}, **kw)
 

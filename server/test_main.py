@@ -3,8 +3,8 @@ import json
 import time
 
 import pytest
-from claude_agent_sdk import ResultMessage, SDKSessionInfo, SessionMessage, SystemMessage
-from claude_agent_sdk.types import StreamEvent
+from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny, ResultMessage, SDKSessionInfo, SessionMessage, SystemMessage
+from claude_agent_sdk.types import StreamEvent, ToolPermissionContext
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -39,6 +39,9 @@ class FakeClient:
         self.connect_stderr = []
         self.interrupt_blocks = False
         self.release_after = 1  # interrupt() releases a blocking turn from this many calls on
+        self.modes = []
+        self.permission_call = None  # (tool, input): the turn asks can_use_tool before its result
+        self.permission_results = []
 
     async def connect(self):
         for line in self.connect_stderr:
@@ -66,6 +69,12 @@ class FakeClient:
             except asyncio.CancelledError:
                 self.cancelled = True
                 raise
+        if self.permission_call:
+            async def ask():
+                self.permission_results.append(await self.options.can_use_tool(*self.permission_call, ToolPermissionContext()))
+            # Like the SDK: the callback runs in its own task, so cancelling the turn does not cancel it.
+            self.callback = asyncio.create_task(ask())
+            await asyncio.shield(self.callback)
         for message in self.script[-1:]:
             yield message
 
@@ -79,6 +88,9 @@ class FakeClient:
 
     async def disconnect(self):
         self.disconnected = True
+
+    async def set_permission_mode(self, mode):
+        self.modes.append(mode)
 
 
 @pytest.fixture
@@ -456,3 +468,76 @@ def test_sec_fetch_site_must_be_same_origin(tmp_path, monkeypatch):
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect(WS, headers={"sec-fetch-site": "cross-site"}) as ws:
             ws.receive_json()
+
+
+WRITE = ("Write", {"file_path": "/tmp/x", "content": "hi"})
+
+
+def pending_request(ws, tmp_path, fake):
+    fake.permission_call = WRITE
+    start_turn(ws, tmp_path)
+    request = ws.receive_json()
+    assert request["type"] == "permission_request" and request["tool"] == "Write" and request["summary"] == "/tmp/x"
+    return request
+
+
+def test_options_get_the_broker_callback(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+    assert callable(fake.options.can_use_tool)
+
+
+def test_permission_round_trip(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        request = pending_request(ws, tmp_path, fake)
+        ws.send_json({"type": "permission", "id": request["id"], "allow": True})
+        assert ws.receive_json()["type"] == "result"
+        ws.send_json({"type": "message", "text": "again"})
+        assert [ws.receive_json()["type"] for _ in range(2)] == ["ready", "text"]
+        request = ws.receive_json()
+        ws.send_json({"type": "permission", "id": request["id"], "allow": False})
+        assert ws.receive_json()["type"] == "result"
+    allowed, denied = fake.permission_results
+    assert isinstance(allowed, PermissionResultAllow) and allowed.updated_input == WRITE[1]
+    assert isinstance(denied, PermissionResultDeny)
+
+
+def test_bad_permission_answer_keeps_turn_running(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        request = pending_request(ws, tmp_path, fake)
+        ws.send_json({"type": "permission", "id": request["id"], "allow": "yes"})
+        error = ws.receive_json()
+        assert error["type"] == "error" and error["ends_turn"] is False
+        ws.send_json({"type": "permission", "id": request["id"], "allow": True})
+        assert ws.receive_json()["type"] == "result"
+    assert isinstance(fake.permission_results[0], PermissionResultAllow)
+
+
+def test_mode_change(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+        ws.send_json({"type": "mode", "permission_mode": "acceptEdits"})
+        assert ws.receive_json() == {"type": "mode_changed", "permission_mode": "acceptEdits"}
+        for bad in ["bypassPermissions", ["plan"], None]:
+            ws.send_json({"type": "mode", "permission_mode": bad})
+            error = ws.receive_json()
+            assert error["type"] == "error" and error["ends_turn"] is False
+    assert fake.modes == ["acceptEdits"]
+
+
+def test_stop_denies_pending_request(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        request = pending_request(ws, tmp_path, fake)
+        ws.send_json({"type": "stop"})
+        assert ws.receive_json() == {"type": "permission_closed", "id": request["id"], "reason": "stopped"}
+        assert ws.receive_json()["type"] == "result"
+        assert poll(lambda: fake.interrupts == 1)
+    assert isinstance(fake.permission_results[0], PermissionResultDeny)
+
+
+def test_closing_tab_denies_pending_request(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        pending_request(ws, tmp_path, fake)
+        ws.close()
+        assert poll(lambda: fake.disconnected)
+    assert isinstance(fake.permission_results[0], PermissionResultDeny)
