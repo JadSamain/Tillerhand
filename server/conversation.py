@@ -131,6 +131,8 @@ def to_events(message) -> list[dict]:
     return []
 
 
+# User messages Claude Code writes itself: slash-command plumbing and the summary that replaces compacted history.
+HIDDEN_USER_TEXT = ("<command-", "<local-command-", "This session is being continued from a previous conversation")
 # The marker Claude Code saves as a user message when a turn is stopped.
 INTERRUPTED = "[Request interrupted by user"
 
@@ -152,6 +154,7 @@ def history_parts(messages) -> list[dict]:
         blocks = [{"type": "text", "text": content}] if isinstance(content, str) else [b for b in content if isinstance(b, dict)]
         texts = [b["text"] for b in blocks if b.get("type") == "text" and isinstance(b.get("text"), str)]
         if m.type == "user":
+            texts = [t for t in texts if not t.startswith(HIDDEN_USER_TEXT)]
             for b in blocks:
                 part = tools.get(b.get("tool_use_id")) if b.get("type") == "tool_result" else None
                 if part:

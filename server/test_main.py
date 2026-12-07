@@ -36,8 +36,14 @@ class FakeClient:
         self.cancelled = False
         self.stderr_lines = []
         self.released = None
+        self.connect_stderr = []
+        self.interrupt_blocks = False
+        self.release_after = 1  # interrupt() releases a blocking turn from this many calls on
 
     async def connect(self):
+        for line in self.connect_stderr:
+            self.options.stderr(line)
+        await asyncio.sleep(0.05)
         if self.fail_connect:
             raise self.fail_connect
         self.connected = True
@@ -65,8 +71,11 @@ class FakeClient:
 
     async def interrupt(self):
         self.interrupts += 1
-        self.released = self.released or asyncio.Event()
-        self.released.set()
+        if self.interrupt_blocks:
+            await asyncio.Event().wait()
+        if self.interrupts >= self.release_after:
+            self.released = self.released or asyncio.Event()
+            self.released.set()
 
     async def disconnect(self):
         self.disconnected = True
@@ -174,7 +183,7 @@ def test_connect_failure_reports_error(tmp_path, fake):
     fake.fail_connect = RuntimeError("not logged in")
     with client.websocket_connect(WS) as ws:
         ws.send_json({"type": "start", "cwd": str(tmp_path)})
-        assert ws.receive_json() == {"type": "error", "message": "not logged in"}
+        assert ws.receive_json() == {"type": "error", "message": "not logged in", "ends_turn": True}
     assert fake.disconnected
 
 
@@ -183,7 +192,7 @@ def test_turn_failure_reports_error(tmp_path, fake):
     with client.websocket_connect(WS) as ws:
         ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
         ws.send_json({"type": "message", "text": "hi"})
-        assert ws.receive_json() == {"type": "error", "message": "claude exited"}
+        assert ws.receive_json() == {"type": "error", "message": "claude exited", "ends_turn": True}
     assert fake.disconnected
 
 
@@ -234,7 +243,8 @@ def test_turn_without_result_reports_error(tmp_path, fake):
         ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
         ws.send_json({"type": "message", "text": "hi"})
         assert [ws.receive_json()["type"] for _ in range(2)] == ["ready", "text"]
-        assert ws.receive_json() == {"type": "error", "message": "Claude Code ended the turn without a result"}
+        assert ws.receive_json() == {"type": "error", "message": "Claude Code ended the turn without a result",
+                                     "ends_turn": True}
         ws.send_json({"type": "message", "text": "again"})
         assert ws.receive_json()["type"] == "ready"
 
@@ -288,7 +298,7 @@ def test_message_during_turn_is_refused(tmp_path, fake):
     with client.websocket_connect(WS) as ws:
         start_turn(ws, tmp_path)
         ws.send_json({"type": "message", "text": "more"})
-        assert ws.receive_json() == {"type": "error", "message": "a reply is already running"}
+        assert ws.receive_json() == {"type": "error", "message": "a reply is already running", "ends_turn": False}
         ws.send_json({"type": "stop"})
         assert ws.receive_json()["type"] == "result"
     assert fake.queries == ["hi"]
@@ -362,7 +372,7 @@ def test_sessions_list(tmp_path, monkeypatch):
         {"id": "b", "title": "Mine", "last_used": 9}, {"id": "c", "title": "x" * 120, "last_used": 5},
         {"id": "d", "title": "Untitled", "last_used": 3}, {"id": "a", "title": "First", "last_used": 1},
         {"id": "e", "title": "Sum", "last_used": 0}]
-    assert calls == [{"directory": str(tmp_path.resolve()), "limit": 100}]
+    assert calls == [{"directory": str(tmp_path.resolve()), "limit": 100, "include_worktrees": False}]
     assert client.get("/api/sessions").status_code == 400
     assert client.get("/api/sessions", params={"cwd": str(tmp_path / "missing")}).status_code == 400
 
@@ -383,3 +393,66 @@ def test_sessions_refuse_foreign_origin(tmp_path):
     origin = {"origin": "http://evil.test"}
     assert client.get("/api/sessions", params={"cwd": str(tmp_path)}, headers=origin).status_code == 403
     assert client.get(f"/api/sessions/{SESSION_ID}", params={"cwd": str(tmp_path)}, headers=origin).status_code == 403
+
+
+def poll(condition, seconds=1):
+    deadline = time.monotonic() + seconds
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return condition()
+
+
+def test_stop_does_not_block_the_reader(tmp_path, fake):
+    fake.blocking = fake.interrupt_blocks = True
+    with client.websocket_connect(WS) as ws:
+        start_turn(ws, tmp_path)
+        ws.send_json({"type": "stop"}); ws.send_json({"type": "stop"})
+        ws.send_json({"type": "message", "text": "more"})
+        assert ws.receive_json() == {"type": "error", "message": "a reply is already running", "ends_turn": False}
+        assert fake.interrupts == 1  # a Stop while the previous one is still running does nothing
+        ws.close()
+        assert poll(lambda: fake.disconnected)
+
+
+def test_stop_again_once_the_interrupt_returned(tmp_path, fake):
+    fake.blocking, fake.release_after = True, 2
+    with client.websocket_connect(WS) as ws:
+        start_turn(ws, tmp_path)
+        ws.send_json({"type": "stop"})
+        assert poll(lambda: fake.interrupts == 1)
+        ws.send_json({"type": "stop"})
+        result = ws.receive_json()
+    assert fake.interrupts == 2 and result["type"] == "result" and result["stopped"] is True
+
+
+def test_no_send_after_the_socket_closed(tmp_path, fake):
+    fake.fail_query = RuntimeError("claude exited")
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+        ws.send_json({"type": "message", "text": "hi"})
+        assert ws.receive_json()["ends_turn"] is True
+        # The server has closed: a late message and a late warning must not make it send (and raise).
+        ws.send_json({"type": "dance"})
+        fake.options.stderr("late warning")
+        time.sleep(0.2)
+    # Leaving the block re-raises any exception that escaped the handler.
+    assert fake.disconnected
+
+
+def test_warnings_from_a_failed_start_come_first(tmp_path, fake):
+    fake.connect_stderr = ["Invalid settings file"]
+    fake.fail_connect = RuntimeError("claude exited")
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)})
+        assert ws.receive_json() == {"type": "notice", "text": "Invalid settings file"}
+        assert ws.receive_json()["type"] == "error"
+
+
+def test_sec_fetch_site_must_be_same_origin(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "list_sessions", lambda **kw: [])
+    url, cwd = "/api/sessions", {"cwd": str(tmp_path)}
+    for site, status in [("cross-site", 403), ("same-site", 403), ("same-origin", 200), ("none", 200)]:
+        assert client.get(url, params=cwd, headers={"sec-fetch-site": site}).status_code == status, site
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(WS, headers={"sec-fetch-site": "cross-site"}) as ws:
+            ws.receive_json()

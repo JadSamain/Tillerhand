@@ -230,3 +230,13 @@ def test_history_shows_interrupted_turns_as_stopped():
         {"role": "You", "parts": [{"kind": "text", "text": "again"}]},
         {"role": "Claude", "parts": [], "stopped": True},
     ]
+
+
+def test_history_skips_command_plumbing_and_compact_summaries():
+    messages = [
+        session_message("user", "<command-name>/model</command-name>"),
+        session_message("user", [{"type": "text", "text": "<local-command-stdout>Set model</local-command-stdout>"}]),
+        session_message("user", "This session is being continued from a previous conversation that ran out of context."),
+        session_message("user", "hi"),
+    ]
+    assert history_parts(messages) == [{"role": "You", "parts": [{"kind": "text", "text": "hi"}]}]

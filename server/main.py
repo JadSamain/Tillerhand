@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.websockets import WebSocketState
 
 from conversation import (build_options, global_config_path, history_parts, is_trusted, resolve_start_mode, to_events,
                           user_config_dir)
@@ -40,8 +41,9 @@ class SameOriginOnly:
     async def __call__(self, scope, receive, send):
         if scope["type"] in ("http", "websocket"):
             headers = Headers(scope=scope)
-            origin = headers.get("origin")
-            if origin and urlsplit(origin).netloc != headers.get("host"):
+            origin, site = headers.get("origin"), headers.get("sec-fetch-site")
+            # Sec-Fetch-Site also catches requests that carry no Origin, such as an <img> on another site.
+            if (origin and urlsplit(origin).netloc != headers.get("host")) or (site and site not in ("same-origin", "none")):
                 if scope["type"] == "websocket":
                     return await send({"type": "websocket.close", "code": 1008})
                 response = JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
@@ -74,7 +76,7 @@ def require_folder(cwd: str | None) -> Path:
 
 @app.get("/api/sessions")
 def sessions(cwd: str | None = None):
-    found = list_sessions(directory=str(require_folder(cwd)), limit=100)
+    found = list_sessions(directory=str(require_folder(cwd)), limit=100, include_worktrees=False)
     return [{"id": s.session_id, "title": (s.custom_title or s.first_prompt or s.summary or "Untitled")[:120],
              "last_used": s.last_modified}
             for s in sorted(found, key=lambda s: s.last_modified, reverse=True)]
@@ -105,9 +107,25 @@ async def receive_json(ws: WebSocket) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def is_open(ws: WebSocket) -> bool:
+    return ws.application_state == WebSocketState.CONNECTED and ws.client_state == WebSocketState.CONNECTED
+
+
+async def send(ws: WebSocket, event: dict):
+    # A turn or a late warning may still be finishing after the socket closed: drop what it sends.
+    if is_open(ws):
+        await ws.send_json(event)
+
+
+async def send_error(ws: WebSocket, message: str, ends_turn: bool = False):
+    """ends_turn tells the browser the reply is over (a refused request leaves a running reply running)."""
+    await send(ws, {"type": "error", "message": message, "ends_turn": ends_turn})
+
+
 async def refuse(ws: WebSocket, message: str, code: int = 1008):
-    await ws.send_json({"type": "error", "message": message})
-    await ws.close(code)
+    await send_error(ws, message, ends_turn=True)
+    if is_open(ws):
+        await ws.close(code)
 
 
 def folder(text) -> Path | None:
@@ -124,7 +142,7 @@ async def forward_notices(ws: WebSocket, notices: asyncio.Queue):
     while True:
         line = (await notices.get()).rstrip()
         if line.strip():
-            await ws.send_json({"type": "notice", "text": line})
+            await send(ws, {"type": "notice", "text": line})
 
 
 async def run_turn(ws: WebSocket, client, text: str, turn: dict):
@@ -136,11 +154,18 @@ async def run_turn(ws: WebSocket, client, text: str, turn: dict):
                 if event["type"] == "result":
                     turn["finished"] = True
                     event["stopped"] = turn["stopped"]
-                await ws.send_json(event)
+                await send(ws, event)
         if not turn["finished"]:
-            await ws.send_json({"type": "error", "message": "Claude Code ended the turn without a result"})
+            await send_error(ws, "Claude Code ended the turn without a result", ends_turn=True)
     except Exception as exc:
         await refuse(ws, str(exc) or type(exc).__name__, 1011)
+
+
+async def interrupt(ws: WebSocket, client):
+    try:
+        await client.interrupt()
+    except Exception as exc:
+        await send_error(ws, f"could not stop: {exc}")
 
 
 @app.websocket("/api/ws")
@@ -179,40 +204,40 @@ async def conversation(ws: WebSocket):
 
         client = make_client(build_options(cwd=str(cwd), claude_path=CLAUDE_PATH, permission_mode=mode, resume=resume,
                                            on_stderr=on_stderr))
+        # Forwarding starts before connect(): warnings often explain why Claude Code failed to start.
+        tasks.add(asyncio.create_task(forward_notices(ws, notices)))
         try:
             await client.connect()
         except Exception as exc:
             return await refuse(ws, str(exc) or type(exc).__name__, 1011)
-        await ws.send_json({"type": "started", "cwd": str(cwd), "permission_mode": mode, "ignored_setting": ignored})
-        tasks.add(asyncio.create_task(forward_notices(ws, notices)))
+        await send(ws, {"type": "started", "cwd": str(cwd), "permission_mode": mode, "ignored_setting": ignored})
 
         # This coroutine keeps reading the browser while a turn runs, so Stop and a closed tab are seen at once.
         turn = None
         while True:
             message = await receive_json(ws)
             if message is None:
-                await ws.send_json({"type": "error", "message": "invalid message: expected a JSON object"})
+                await send_error(ws, "invalid message: expected a JSON object")
                 continue
             running = turn is not None and not turn["task"].done()
             if message.get("type") == "stop":
-                if running and not turn["stopped"] and not turn["finished"]:
+                # In its own task, so the browser is still read (a closed tab seen) while Claude Code stops.
+                if running and not turn["finished"] and (turn["interrupt"] is None or turn["interrupt"].done()):
                     turn["stopped"] = True
-                    try:
-                        await client.interrupt()
-                    except Exception as exc:
-                        await ws.send_json({"type": "error", "message": f"could not stop: {exc}"})
+                    turn["interrupt"] = asyncio.create_task(interrupt(ws, client))
+                    tasks.add(turn["interrupt"])
                 continue
             if message.get("type") != "message":
-                await ws.send_json({"type": "error", "message": f"unknown message type: {message.get('type')}"})
+                await send_error(ws, f"unknown message type: {message.get('type')}")
                 continue
             text = message.get("text")
             if not isinstance(text, str) or not 1 <= len(text) <= 100_000:
-                await ws.send_json({"type": "error", "message": "text must be 1 to 100000 characters"})
+                await send_error(ws, "text must be 1 to 100000 characters")
                 continue
             if running:
-                await ws.send_json({"type": "error", "message": "a reply is already running"})
+                await send_error(ws, "a reply is already running")
                 continue
-            turn = {"stopped": False, "finished": False}
+            turn = {"stopped": False, "finished": False, "interrupt": None}
             turn["task"] = asyncio.create_task(run_turn(ws, client, text, turn))
             tasks.add(turn["task"])
     except WebSocketDisconnect:
