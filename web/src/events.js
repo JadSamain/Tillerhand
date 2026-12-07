@@ -64,7 +64,8 @@ export function applyEvent(messages, event) {
         parts: closeTools(reply.parts, event.stopped ? 'stopped' : 'done'),
         done: true,
         stopped: Boolean(event.stopped),
-        denied: event.denied ?? [],
+        // Denials the user made on a card are already shown there.
+        denied: (event.denied ?? []).filter((name) => !reply.parts.some((p) => p.kind === 'permission' && p.tool === name)),
         // A stopped turn ends with an "error" result from Claude Code; it is not one for the user.
         ...(event.error && !event.stopped && { error: event.error }),
       }))

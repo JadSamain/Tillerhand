@@ -128,3 +128,8 @@ test('the end of a turn cancels requests still pending', () => {
   assert.equal(kept.at(-1).parts[0].state, 'pending')
   assert.deepEqual(answered, snapshot)
 })
+
+test('a tool the user denied on a card is not listed again as blocked', () => {
+  const m = apply(answerPermission(apply(start(), request()), 'p1', 'denied'), { type: 'result', denied: ['Bash', 'Write'] })
+  assert.deepEqual(m.at(-1).denied, ['Write'])
+})
