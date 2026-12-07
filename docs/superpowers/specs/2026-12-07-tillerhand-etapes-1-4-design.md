@@ -106,6 +106,11 @@ Le serveur traduit les messages du SDK vers ce format ; l'interface ne dépend p
 - Gardé du prototype : `TrustedHostMiddleware` (`localhost`, `127.0.0.1`), refus de toute
   requête dont l'`Origin` diffère de l'hôte — **étendu aux GET et à la WebSocket**.
 - `cwd` : chemin absolu d'un dossier existant, sinon refus.
+- **Confiance du dossier (décidé avec l'utilisateur, après relecture de l'étape 1)** : comme la
+  CLI, un dossier que l'utilisateur n'a jamais approuvé (`hasTrustDialogAccepted` dans
+  `~/.claude.json`, pour lui ou un parent) n'est ouvert qu'après une confirmation dans
+  l'interface, car ses réglages peuvent lancer des hooks dès l'ouverture. Tillerhand lit ce
+  fichier sans jamais l'écrire : il redemande tant que le dossier n'est pas approuvé dans la CLI.
 - `permission_mode` accepté : `default`, `acceptEdits`, `plan`. Toute autre valeur est refusée
   (jamais `bypassPermissions`).
 - **Mode de départ (décidé avec l'utilisateur)** : Tillerhand envoie toujours un mode explicite
