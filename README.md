@@ -1,26 +1,28 @@
 # Tillerhand
-A local, open-source web interface for the Claude Code installed on your machine. Independent project, not affiliated with Anthropic.
+A local, open-source web interface for the Claude Code installed on your machine: your own `claude`, its sign-in, your settings, permission rules, hooks, plugins and MCP servers, your projects. Independent project, not affiliated with Anthropic.
 
+## Requirements
+
+- [Claude Code](https://docs.claude.com/en/docs/claude-code), installed and signed in (`claude` in your `PATH`)
+- [`uv`](https://docs.astral.sh/uv/)
+- Node.js 20 or later
 
 ## Run
 
-Requires Docker.
-
 ```sh
-docker compose up -d --build
-docker compose exec tillerhand claude auth login   # once: sign in through Anthropic's own flow
+./tillerhand
 ```
 
-Open http://localhost:8787.
+It builds the interface when needed, starts the server on http://localhost:8787 (this machine only) and opens it in your browser. Pick a folder, then chat. Stop with Ctrl+C.
 
-- Claude Code works inside `./workspace`. Put the files you want it to see there.
-- Your sign-in stays in a Docker volume on your machine, never in this repository.
-- Actions that need a permission prompt (such as editing files or running commands) are blocked for now.
-- Stop with `docker compose down`. Add `-v` to also erase the sign-in and session history.
+- Tillerhand drives your own `claude` with your own settings and sign-in. It installs nothing and never touches your credentials.
+- If your default permission mode is `bypassPermissions` (or any mode other than default, `acceptEdits` and `plan`), Tillerhand does not honour it and starts in normal mode.
+- Actions that need a permission prompt (such as editing files or running commands) are refused for now. Approving them from the interface comes with roadmap step 3.
 
 ## Test
 
 ```sh
-docker compose run --rm --no-deps -v ./server:/src:ro -w /tmp tillerhand \
-  sh -c "cp /src/*.py . && pip install -q pytest httpx && python -m pytest -q -p no:cacheprovider test_main.py"
+cd server && uv run pytest -q
 ```
+
+See [ROADMAP.md](ROADMAP.md) for what comes next.

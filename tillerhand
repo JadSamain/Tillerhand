@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Start Tillerhand on http://localhost:8787 with the Claude Code installed on this machine.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+for tool in claude uv npm; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "tillerhand: $tool not found in PATH" >&2
+    exit 1
+  fi
+done
+
+if [ ! -d web/node_modules ]; then
+  (cd web && npm ci)
+fi
+if [ ! -f web/dist/index.html ] || [ -n "$(find web/src web/index.html web/package.json -newer web/dist/index.html)" ]; then
+  (cd web && npm run build)
+fi
+
+if [ "$(uname)" = Darwin ]; then opener=open; else opener=xdg-open; fi
+{ sleep 2; "$opener" http://localhost:8787 >/dev/null 2>&1 || true; } &
+
+exec uv run --project server uvicorn main:app --app-dir server --host 127.0.0.1 --port 8787
