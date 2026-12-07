@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 // One WebSocket per conversation; the UI only knows the JSON event protocol, never SDK types.
 export function useConversation(cwd) {
@@ -6,6 +6,9 @@ export function useConversation(cwd) {
   const [messages, setMessages] = useState([])
   const [info, setInfo] = useState(null)
   const [attempt, setAttempt] = useState(0)
+  const [untrusted, setUntrusted] = useState(null)
+  // The folder the user agreed to trust in Tillerhand; never saved, like nothing is written to Claude Code's config.
+  const [trustedCwd, setTrustedCwd] = useState(null)
   const socket = useRef(null)
 
   const updateReply = (change) =>
@@ -19,20 +22,29 @@ export function useConversation(cwd) {
         : [...list, { role: 'Claude', text: '', error: message }],
     )
 
-  useEffect(() => {
+  // Layout effect: reset before paint, so a new folder never flashes the previous one's state.
+  useLayoutEffect(() => {
     if (!cwd) return
     setMessages([])
     setInfo(null)
+    setUntrusted(null)
     setStatus('connecting')
     const ws = new WebSocket(`ws://${location.host}/api/ws`)
     socket.current = ws
     let leaving = false
-    ws.onopen = () => ws.send(JSON.stringify({ type: 'start', cwd }))
+    let started = false
+    const trust = trustedCwd === cwd
+    ws.onopen = () => ws.send(JSON.stringify({ type: 'start', cwd, ...(trust && { trust }) }))
     ws.onmessage = ({ data }) => {
       const event = JSON.parse(data)
       if (event.type === 'started') {
+        started = true
         setInfo(event)
         setStatus('idle')
+      } else if (event.type === 'untrusted') {
+        leaving = true // the server closes the socket next; that is expected
+        setUntrusted(event.cwd)
+        setStatus('closed')
       } else if (event.type === 'text') {
         updateReply((m) => ({ ...m, text: m.text + event.text }))
       } else if (event.type === 'result') {
@@ -46,13 +58,13 @@ export function useConversation(cwd) {
     ws.onclose = () => {
       if (leaving) return
       setStatus('closed')
-      fail('Connection to Claude Code closed. Start a new chat to continue.')
+      fail(started ? 'Connection to Claude Code closed. Start a new chat to continue.' : 'This folder could not be opened.')
     }
     return () => {
       leaving = true
       ws.close()
     }
-  }, [cwd, attempt])
+  }, [cwd, attempt, trustedCwd])
 
   function send(text) {
     if (status !== 'idle') return
@@ -61,5 +73,9 @@ export function useConversation(cwd) {
     setStatus('busy')
   }
 
-  return { status, messages, info, send, restart: () => setAttempt((a) => a + 1) }
+  return {
+    status, messages, info, untrusted, send,
+    restart: () => setAttempt((a) => a + 1),
+    trustAndOpen: () => setTrustedCwd(cwd),
+  }
 }

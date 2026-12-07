@@ -13,9 +13,13 @@ article p { margin: 0.25rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere;
 form { display: flex; gap: 0.5rem; position: sticky; bottom: 0; background: Canvas; padding: 0.5rem 0; }
 textarea, input { flex: 1; font: inherit; padding: 0.5rem; }
 textarea { resize: vertical; }
-button { font: inherit; padding: 0.4rem 1rem; }
+button { font: inherit; padding: 0.4rem 1rem; white-space: nowrap; }
 .picker form { position: static; }
 .picker ul { list-style: none; padding: 0; margin: 1rem 0 0; }
 .picker li button { width: 100%; display: flex; justify-content: space-between; gap: 1rem; text-align: left; margin-bottom: 0.25rem; }
 .picker li span { overflow-wrap: anywhere; }
 .picker li small { opacity: 0.7; white-space: nowrap; }
+.trust { flex: 0; margin-top: 1rem; padding: 1rem; border: 1px solid #e9a620; border-radius: 0.5rem; }
+.trust h2 { margin-top: 0; }
+.trust code { overflow-wrap: anywhere; }
+.trust div { display: flex; gap: 0.5rem; }
