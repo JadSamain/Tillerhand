@@ -1,4 +1,4 @@
-// Pure reducer from server events to the thread: a reply is an ordered list of parts (text, tool).
+// Pure reducer from server events to the thread: a reply is an ordered list of parts (text, tool, permission).
 
 export function addUserMessage(messages, text) {
   return [...messages, { role: 'You', parts: [{ kind: 'text', text }] }, { role: 'Claude', parts: [] }]
@@ -6,8 +6,18 @@ export function addUserMessage(messages, text) {
 
 export const isTurnOver = (event) => event.type === 'result' || (event.type === 'error' && Boolean(event.ends_turn))
 
-// Tools still running when the turn ends will never get a result.
-const closeTools = (parts, status) => parts.map((p) => (p.kind === 'tool' && p.status === 'running' ? { ...p, status } : p))
+// Tools still running when the turn ends will never get a result; requests still pending will never be answered.
+const closeTools = (parts, status) => parts.map((p) =>
+  p.kind === 'tool' && p.status === 'running' ? { ...p, status }
+    : p.kind === 'permission' && p.state === 'pending' ? { ...p, state: 'cancelled' } : p)
+
+const setPermission = (messages, id, state) => messages.map((m) =>
+  m.parts.some((p) => p.kind === 'permission' && p.id === id)
+    ? { ...m, parts: m.parts.map((p) => (p.kind === 'permission' && p.id === id ? { ...p, state } : p)) }
+    : m)
+
+// The user answered a card: 'allowed' or 'denied'.
+export const answerPermission = (messages, id, state) => setPermission(messages, id, state)
 
 const lastIsReply = (messages) => messages.at(-1)?.role === 'Claude'
 
@@ -36,6 +46,18 @@ export function applyEvent(messages, event) {
         parts: reply.parts.map((p) =>
           p.kind === 'tool' && p.id === event.id ? { ...p, status: event.is_error ? 'error' : 'done', output: event.output } : p),
       }))
+    case 'permission_request':
+      return updateReply(messages, (reply) => ({
+        ...reply,
+        parts: [...reply.parts, {
+          kind: 'permission', id: event.id, tool: event.tool, requestKind: event.kind, summary: event.summary,
+          input: event.input, title: event.title, description: event.description, reason: event.reason,
+          blocked_path: event.blocked_path, state: 'pending',
+        }],
+      }))
+    case 'permission_closed':
+      // The server's word wins, even over a click that raced it.
+      return setPermission(messages, event.id, event.reason === 'timeout' ? 'expired' : 'cancelled')
     case 'result':
       return updateReply(messages, (reply) => ({
         ...reply,

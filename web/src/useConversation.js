@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { addUserMessage, applyEvent, isTurnOver } from './events.js'
+import { addUserMessage, answerPermission, applyEvent, isTurnOver } from './events.js'
 
 const MAX_NOTICES = 200
 
@@ -10,6 +10,7 @@ export function useConversation(cwd, resumeId) {
   const [messages, setMessages] = useState([])
   const [notices, setNotices] = useState([])
   const [info, setInfo] = useState(null)
+  const [mode, setModeState] = useState(null)
   const [attempt, setAttempt] = useState(0)
   const [untrusted, setUntrusted] = useState(null)
   // The folder the user agreed to trust in Tillerhand; never saved, like nothing is written to Claude Code's config.
@@ -24,6 +25,7 @@ export function useConversation(cwd, resumeId) {
     setMessages([])
     setNotices([])
     setInfo(null)
+    setModeState(null)
     setUntrusted(null)
     setStatus('connecting')
     let leaving = false
@@ -41,7 +43,10 @@ export function useConversation(cwd, resumeId) {
         if (event.type === 'started') {
           started = true
           setInfo(event)
+          setModeState(event.permission_mode)
           setStatus('idle')
+        } else if (event.type === 'mode_changed') {
+          setModeState(event.permission_mode)
         } else if (event.type === 'untrusted') {
           leaving = true // the server closes the socket next; that is expected
           setUntrusted(event.cwd)
@@ -96,8 +101,23 @@ export function useConversation(cwd, resumeId) {
     if (status === 'busy') socket.current.send(JSON.stringify({ type: 'stop' }))
   }
 
+  const isOpen = () => socket.current?.readyState === WebSocket.OPEN
+
+  // payload: {allow, message?, mode?, answers?}. The card shows the answer at once; the server may still
+  // close the request (timeout) if the answer came too late.
+  function answer(id, payload) {
+    if (!isOpen()) return
+    socket.current.send(JSON.stringify({ type: 'permission', id, ...payload }))
+    setMessages((list) => answerPermission(list, id, payload.allow ? 'allowed' : 'denied'))
+  }
+
+  // The selector follows the server: mode changes only when mode_changed comes back.
+  function setMode(permissionMode) {
+    if (isOpen()) socket.current.send(JSON.stringify({ type: 'mode', permission_mode: permissionMode }))
+  }
+
   return {
-    status, messages, notices, info, untrusted, send, stop,
+    status, messages, notices, info, untrusted, send, stop, mode, answer, setMode,
     restart: () => setAttempt((a) => a + 1),
     trustAndOpen: () => setTrustedCwd(cwd),
   }

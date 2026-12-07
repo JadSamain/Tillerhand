@@ -38,3 +38,20 @@ button { font: inherit; padding: 0.4rem 1rem; white-space: nowrap; }
 .history li span { overflow-wrap: anywhere; }
 .history li small { opacity: 0.7; white-space: nowrap; }
 .tool.stopped summary span { opacity: 0.6; }
+.mode { white-space: nowrap; font-size: 0.9rem; }
+.mode select { font: inherit; }
+.permission { margin: 0.5rem 0; padding: 0.75rem; border: 1px solid #e9a620; border-radius: 0.5rem; }
+.permission:not(.pending) { border-color: #8884; }
+.permission p { margin: 0.25rem 0; }
+.permission pre { margin: 0.5rem 0; padding: 0.5rem; max-height: 20rem; overflow: auto; background: #8881; border-radius: 0.25rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; }
+.permission code { overflow-wrap: anywhere; }
+.permission .del { color: #d33; }
+.permission .add { color: #2a2; }
+.permission fieldset { margin: 0.5rem 0; border: 1px solid #8884; border-radius: 0.25rem; }
+.permission fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
+.permission label { display: block; margin: 0.25rem 0; }
+.permission label input[type="text"] { width: 50%; padding: 0.25rem; }
+.permission small { opacity: 0.7; }
+.permission .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.5rem; }
+.permission .note { flex: 1; min-width: 12rem; padding: 0.3rem; }
+.permission .outcome { font-weight: bold; opacity: 0.8; }

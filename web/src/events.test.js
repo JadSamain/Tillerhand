@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addUserMessage, applyEvent, isTurnOver } from './events.js'
+import { addUserMessage, answerPermission, applyEvent, isTurnOver } from './events.js'
 
 const apply = (messages, ...events) => events.reduce(applyEvent, messages)
 const start = () => addUserMessage([], 'hi')
@@ -86,4 +86,45 @@ test('tools still running when the turn ends are closed', () => {
   assert.deepEqual(statuses(apply(running(), { type: 'result', denied: [], stopped: false })), ['done', 'error'])
   assert.deepEqual(statuses(apply(running(), { type: 'error', message: 'x', ends_turn: true })), ['done', 'error'])
   assert.deepEqual(statuses(apply(running(), { type: 'error', message: 'x', ends_turn: false })), ['running', 'error'])
+})
+
+const request = (id = 'p1') => ({
+  type: 'permission_request', id, tool: 'Bash', kind: 'tool', summary: 'ls', input: { command: 'ls' },
+  title: null, description: null, reason: 'needs approval', blocked_path: null,
+})
+const permission = (id = 'p1', state = 'pending') => ({
+  kind: 'permission', id, tool: 'Bash', requestKind: 'tool', summary: 'ls', input: { command: 'ls' },
+  title: null, description: null, reason: 'needs approval', blocked_path: null, state,
+})
+
+test('a permission request adds a pending part after the current text', () => {
+  const m = apply(start(), { type: 'text', text: 'Let me look' }, request())
+  assert.deepEqual(m.at(-1).parts, [{ kind: 'text', text: 'Let me look' }, permission()])
+})
+
+test('answerPermission sets the state of that request only', () => {
+  const before = apply(start(), request('p1'), request('p2'))
+  const snapshot = structuredClone(before)
+  const m = answerPermission(before, 'p2', 'allowed')
+  assert.deepEqual(m.at(-1).parts, [permission('p1'), permission('p2', 'allowed')])
+  assert.deepEqual(before, snapshot)
+})
+
+test('a request closed by timeout expires; by stop or close it is cancelled', () => {
+  const m = apply(start(), request('p1'), request('p2'),
+    { type: 'permission_closed', id: 'p1', reason: 'timeout' },
+    { type: 'permission_closed', id: 'p2', reason: 'stopped' })
+  assert.deepEqual(m.at(-1).parts.map((p) => p.state), ['expired', 'cancelled'])
+})
+
+test('the end of a turn cancels requests still pending', () => {
+  const answered = answerPermission(apply(start(), request('p1'), request('p2')), 'p1', 'denied')
+  const snapshot = structuredClone(answered)
+  const m = apply(answered, { type: 'result', denied: [] })
+  assert.deepEqual(m.at(-1).parts.map((p) => p.state), ['denied', 'cancelled'])
+  const e = apply(apply(start(), request()), { type: 'error', message: 'boom', ends_turn: true })
+  assert.equal(e.at(-1).parts[0].state, 'cancelled')
+  const kept = apply(apply(start(), request()), { type: 'error', message: 'bad answer', ends_turn: false })
+  assert.equal(kept.at(-1).parts[0].state, 'pending')
+  assert.deepEqual(answered, snapshot)
 })

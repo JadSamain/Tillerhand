@@ -22,11 +22,14 @@ In a conversation:
 - **Stop** (or Escape) interrupts the current reply; the conversation goes on.
 - Warnings Claude Code prints are kept apart, in a folded "Claude Code warnings" line.
 - **History** lists the folder's past conversations; pick one to see it and continue it.
+- When Claude Code needs your approval, a card shows exactly what will happen (the command, the edit as removed and added lines, the file to write, or the tool's input) with **Allow** and **Deny**; a denial can carry a note for Claude. Nothing runs without your answer. Claude's questions get a card with their choices, and a finished plan gets **Approve, normal mode**, **Approve, accept edits** or **Keep planning**.
+- A request left unanswered for 10 minutes, or still pending when you press Stop or close the tab, is denied.
+- The **Mode** selector switches the conversation between Normal, Accept edits and Plan at any time. Your own permission rules still apply first: what your settings already allow or deny never shows a card.
 
 - Tillerhand drives your own `claude` with your own settings and sign-in. It installs nothing and never touches your credentials.
 - Opening a folder you have not trusted in Claude Code asks you to confirm first, like the CLI's trust dialog: a folder's settings can run hooks and pre-approve actions. Tillerhand does not record your answer.
 - If your default permission mode is `bypassPermissions` (or any mode other than default, `acceptEdits` and `plan`), Tillerhand does not honour it and starts in normal mode.
-- Actions that need a permission prompt (such as editing files or running commands) are refused for now. Approving them from the interface comes with roadmap step 3.
+- "Always allow" is not offered: Tillerhand never writes to your Claude Code settings.
 
 ## Test
 

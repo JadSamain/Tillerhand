@@ -1,8 +1,10 @@
 import Markdown from './markdown.js'
+import PermissionCard from './PermissionCard.jsx'
 
 const MARKERS = { running: '…', done: '✓', error: '✗', stopped: '■' }
 
-function Part({ part, role }) {
+function Part({ part, role, onAnswer }) {
+  if (part.kind === 'permission') return <PermissionCard part={part} onAnswer={(payload) => onAnswer(part.id, payload)} />
   if (part.kind === 'tool') {
     return (
       <details className={`tool ${part.status}`}>
@@ -17,13 +19,13 @@ function Part({ part, role }) {
   return role === 'Claude' ? <Markdown text={part.text} /> : <p>{part.text}</p>
 }
 
-export default function Thread({ messages, busy }) {
+export default function Thread({ messages, busy, onAnswer }) {
   return (
     <section aria-live="polite">
       {messages.map((m, i) => (
         <article key={i} className={m.role}>
           <strong>{m.role}</strong>
-          {m.parts.map((part, j) => <Part key={j} part={part} role={m.role} />)}
+          {m.parts.map((part, j) => <Part key={j} part={part} role={m.role} onAnswer={onAnswer} />)}
           {m.parts.length === 0 && busy && i === messages.length - 1 && !m.error && <p>…</p>}
           {m.stopped && <p className="muted">Stopped.</p>}
           {m.error && <p className="error">{m.error}</p>}

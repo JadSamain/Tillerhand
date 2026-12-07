@@ -11,7 +11,8 @@ export default function App() {
   const [cwd, setCwd] = useState(() => localStorage.getItem(STORED_CWD))
   const [resumeId, setResumeId] = useState(null)
   const [showHistory, setShowHistory] = useState(false)
-  const { status, messages, notices, info, untrusted, send, stop, restart, trustAndOpen } = useConversation(cwd, resumeId)
+  const { status, messages, notices, info, untrusted, send, stop, mode, answer, setMode, restart, trustAndOpen } =
+    useConversation(cwd, resumeId)
 
   // Remember a folder only once it really opened, so a reload never reopens a folder that failed.
   useEffect(() => {
@@ -70,6 +71,16 @@ export default function App() {
       <header>
         <h1>Tillerhand</h1>
         <code className="cwd" title={info?.cwd ?? cwd}>{info?.cwd ?? cwd}</code>
+        {mode && (
+          <label className="mode">
+            Mode{' '}
+            <select value={mode} disabled={status === 'closed'} onChange={(e) => setMode(e.target.value)}>
+              <option value="default">Normal</option>
+              <option value="acceptEdits">Accept edits</option>
+              <option value="plan">Plan</option>
+            </select>
+          </label>
+        )}
         <button type="button" aria-pressed={showHistory} disabled={status === 'busy'} title={status === 'busy' ? 'Stop the reply first' : undefined}
           onClick={() => setShowHistory((v) => !v)}>History</button>
         {!failedToOpen && <button type="button" onClick={newChat}>New chat</button>}
@@ -88,7 +99,7 @@ export default function App() {
         <History cwd={info?.cwd ?? cwd} onPick={resume} />
       ) : (
         <>
-          <Thread messages={messages} busy={status === 'busy'} />
+          <Thread messages={messages} busy={status === 'busy'} onAnswer={answer} />
           {failedToOpen ? (
             <p><button type="button" onClick={() => choose(null)}>Back to folders</button></p>
           ) : (
