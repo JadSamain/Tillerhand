@@ -1,11 +1,12 @@
 import json
 
 import pytest
-from claude_agent_sdk import ResultMessage, SystemMessage
+from claude_agent_sdk import AssistantMessage, ResultMessage, SystemMessage, TextBlock, ToolResultBlock, ToolUseBlock, UserMessage
 from claude_agent_sdk.types import StreamEvent
 
 import conversation
-from conversation import build_options, global_config_path, is_trusted, resolve_start_mode, to_events
+from conversation import (build_options, global_config_path, is_trusted, resolve_start_mode, summarize_tool, to_events,
+                          tool_output)
 
 
 @pytest.fixture(autouse=True)
@@ -135,3 +136,46 @@ def test_error_result_carries_message():
 
 def test_other_messages_are_dropped():
     assert to_events(SystemMessage(subtype="status", data={})) == []
+
+
+def test_summaries():
+    assert summarize_tool("Bash", {"command": "npm test"}) == "npm test"
+    assert summarize_tool("Edit", {"file_path": "/a/b.py", "old_string": "x", "new_string": "y"}) == "/a/b.py"
+    assert summarize_tool("Grep", {"pattern": "TODO"}) == "TODO"
+    assert summarize_tool("Mystery", {"n": 1, "x": "y"}) == "y"
+    assert summarize_tool("Mystery", {}) == ""
+    assert len(summarize_tool("Bash", {"command": "x" * 500})) == 200
+    assert summarize_tool("Bash", {"command": "a\nb"}) == "a b"
+
+
+def test_tool_output_truncates():
+    out = tool_output("x" * 5000)
+    assert out.startswith("x" * 2000) and out.endswith("… (truncated)") and "x" * 2001 not in out
+    assert tool_output([{"type": "text", "text": "a"}, {"type": "text", "text": "b"}]) == "a\nb"
+    assert tool_output(None) == ""
+
+
+TOOL_USE = AssistantMessage(content=[TextBlock("hi"), ToolUseBlock(id="t1", name="Bash", input={"command": "ls"})], model="m")
+TOOL_RESULT = UserMessage(content=[ToolResultBlock(tool_use_id="t1", content="out", is_error=False)])
+
+
+def test_tool_use_becomes_tool_event():
+    assert to_events(TOOL_USE) == [{"type": "tool", "id": "t1", "name": "Bash", "summary": "ls"}]
+
+
+def test_tool_result_becomes_event():
+    assert to_events(TOOL_RESULT) == [{"type": "tool_result", "id": "t1", "is_error": False, "output": "out"}]
+    m = UserMessage(content=[ToolResultBlock(tool_use_id="t1", content="out", is_error=None)])
+    assert to_events(m)[0]["is_error"] is False
+
+
+def test_subagent_messages_are_dropped():
+    assert to_events(AssistantMessage(content=TOOL_USE.content, model="m", parent_tool_use_id="p")) == []
+    assert to_events(UserMessage(content=TOOL_RESULT.content, parent_tool_use_id="p")) == []
+
+
+def test_options_pass_stderr_callback():
+    def f(line):
+        pass
+    o = build_options(cwd="/tmp", claude_path="/usr/bin/claude", permission_mode="default", resume=None, on_stderr=f)
+    assert o.stderr is f

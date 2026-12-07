@@ -3,9 +3,11 @@
 import json
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
-from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, StreamEvent, SystemMessage
+from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ResultMessage, StreamEvent, SystemMessage,
+                              ToolResultBlock, ToolUseBlock, UserMessage)
 
 # Never bypassPermissions, dontAsk or auto: Tillerhand must not weaken Claude Code's safety.
 ALLOWED_MODES = frozenset({"default", "acceptEdits", "plan"})
@@ -59,7 +61,33 @@ def resolve_start_mode(requested: str | None, cwd: Path, config_dir: Path) -> tu
     return "default", None
 
 
-def build_options(*, cwd: str, claude_path: str, permission_mode: str, resume: str | None) -> ClaudeAgentOptions:
+# The input field that best says what a tool call does.
+SUMMARY_FIELDS = {
+    "Bash": "command", "Read": "file_path", "Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
+    "NotebookEdit": "notebook_path", "Grep": "pattern", "Glob": "pattern", "WebFetch": "url", "WebSearch": "query",
+    "Task": "description", "Agent": "description",
+}
+MAX_OUTPUT = 2000
+
+
+def summarize_tool(name: str, input: dict) -> str:
+    value = input.get(SUMMARY_FIELDS.get(name, ""))
+    if not isinstance(value, str):
+        value = next((v for v in input.values() if isinstance(v, str)), "")
+    return value.replace("\n", " ")[:200]
+
+
+def tool_output(content) -> str:
+    """A tool result's text, capped so a tool that prints megabytes cannot flood the browser."""
+    if isinstance(content, list):
+        content = "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    if not isinstance(content, str):
+        return ""
+    return content if len(content) <= MAX_OUTPUT else content[:MAX_OUTPUT] + "\n… (truncated)"
+
+
+def build_options(*, cwd: str, claude_path: str, permission_mode: str, resume: str | None,
+                  on_stderr: Callable[[str], None] | None = None) -> ClaudeAgentOptions:
     return ClaudeAgentOptions(
         cwd=cwd,
         cli_path=claude_path,  # the machine's own claude, never the CLI bundled in the SDK
@@ -68,6 +96,7 @@ def build_options(*, cwd: str, claude_path: str, permission_mode: str, resume: s
         # Explicit: some SDK versions load no settings by default, silently dropping the user's permission rules.
         setting_sources=["user", "project", "local"],
         include_partial_messages=True,
+        stderr=on_stderr,
     )
 
 
@@ -81,6 +110,13 @@ def to_events(message) -> list[dict]:
         if message.subtype == "init":
             return [{"type": "ready", "session_id": message.data.get("session_id"),
                      "slash_commands": message.data.get("slash_commands", [])}]
+    elif isinstance(message, AssistantMessage) and message.parent_tool_use_id is None:
+        # Text blocks are skipped: the text already came as stream deltas. Subagents' tool calls are not shown.
+        return [{"type": "tool", "id": b.id, "name": b.name, "summary": summarize_tool(b.name, b.input)}
+                for b in message.content if isinstance(b, ToolUseBlock)]
+    elif isinstance(message, UserMessage) and message.parent_tool_use_id is None and isinstance(message.content, list):
+        return [{"type": "tool_result", "id": b.tool_use_id, "is_error": bool(b.is_error), "output": tool_output(b.content)}
+                for b in message.content if isinstance(b, ToolResultBlock)]
     elif isinstance(message, ResultMessage):
         denied = list(dict.fromkeys(d.get("tool_name") for d in message.permission_denials or []))
         return [{
