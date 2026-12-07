@@ -5,6 +5,8 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import uuid4
 
+import anyio
+
 from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny, ToolPermissionContext
 
 from conversation import summarize_tool
@@ -18,15 +20,19 @@ PLAN_MODES = ("default", "acceptEdits")
 NOT_PENDING = "this request is no longer pending"
 
 
-def display_input(value) -> Any:
-    """A copy for the browser: a 5 MB Write must not be sent whole to the page."""
+def display_input(value, path: str = "", cut: list | None = None) -> tuple[Any, list[str]]:
+    """A copy for the browser, and the dotted paths of the strings cut: a 5 MB Write must not be sent whole."""
+    cut = [] if cut is None else cut
     if isinstance(value, str):
-        return value if len(value) <= MAX_DISPLAY else value[:MAX_DISPLAY] + "\n… (truncated)"
+        if len(value) <= MAX_DISPLAY:
+            return value, cut
+        cut.append(path)
+        return value[:MAX_DISPLAY] + "\n… (truncated)", cut
     if isinstance(value, dict):
-        return {k: display_input(v) for k, v in value.items()}
+        return {k: display_input(v, f"{path}.{k}" if path else str(k), cut)[0] for k, v in value.items()}, cut
     if isinstance(value, list):
-        return [display_input(v) for v in value]
-    return value
+        return [display_input(v, f"{path}.{i}" if path else str(i), cut)[0] for i, v in enumerate(value)], cut
+    return value, cut
 
 
 def valid_answers(answers, tool_input: dict) -> bool:
@@ -51,28 +57,36 @@ class PermissionBroker:
     async def can_use_tool(self, tool_name: str, tool_input: dict,
                            context: ToolPermissionContext) -> PermissionResultAllow | PermissionResultDeny:
         id = uuid4().hex
-        # Resolved with (result, mode to switch to first).
+        # Resolved with (result, mode to switch to first, reason for permission_closed).
         future = asyncio.get_running_loop().create_future()
         self.pending[id] = (tool_name, tool_input, future)
+        reason = "cancelled"  # the CLI cancelled the callback, or anything else went wrong
         try:
+            shown, truncated = display_input(tool_input)
             await self.send({
                 "type": "permission_request", "id": id, "tool": tool_name, "kind": KINDS.get(tool_name, "tool"),
-                "summary": summarize_tool(tool_name, tool_input), "input": display_input(tool_input),
-                "title": context.title, "description": context.description, "reason": context.decision_reason,
-                "blocked_path": context.blocked_path,
+                "summary": summarize_tool(tool_name, tool_input), "input": shown, "truncated": truncated,
+                "tool_use_id": context.tool_use_id, "title": context.title, "description": context.description,
+                "reason": context.decision_reason, "blocked_path": context.blocked_path,
             })
             try:
-                result, mode = await asyncio.wait_for(future, self.timeout)
+                result, mode, closing = await asyncio.wait_for(future, self.timeout)
             except asyncio.TimeoutError:
-                self.pending.pop(id, None)
-                await self.send({"type": "permission_closed", "id": id, "reason": "timeout"})
+                reason = "timeout"
                 return PermissionResultDeny(message="No answer in Tillerhand within 10 minutes.")
             if mode is not None:
                 # The mode after ExitPlanMode is not documented: set it explicitly before Claude continues.
                 await self.set_mode(mode)
+            reason = closing
+            if tool_name == "EnterPlanMode" and isinstance(result, PermissionResultAllow):
+                # The CLI switches to plan mode itself once this is allowed.
+                await self.send({"type": "mode_changed", "permission_mode": "plan"})
             return result
         finally:
             self.pending.pop(id, None)
+            # Every request ends with exactly one permission_closed, so the browser never shows a stale card.
+            with anyio.CancelScope(shield=True):
+                await self.send({"type": "permission_closed", "id": id, "reason": reason})
 
     async def answer(self, message: dict) -> str | None:
         """Resolve a pending request from the browser's answer; return an error text (request left pending) or None."""
@@ -102,17 +116,14 @@ class PermissionBroker:
         else:
             result = PermissionResultAllow(updated_input=tool_input)
         del self.pending[id]
-        future.set_result((result, mode))
+        future.set_result((result, mode, "answered"))
         return None
 
     async def close_all(self, reason: str):
-        """Deny every pending request: Stop, a closed tab or shutdown."""
+        """Deny every pending request (Stop, a closed tab or shutdown); reason is sent in permission_closed."""
         text = "Stopped in Tillerhand." if reason == "stopped" else "Tillerhand closed."
         for id in list(self.pending):
-            # A request may have ended (timeout) while a previous send was awaited.
-            if (entry := self.pending.pop(id, None)) is None:
-                continue
-            future = entry[2]
+            _, _, future = self.pending.pop(id)
             if not future.done():
-                future.set_result((PermissionResultDeny(message=text), None))
-            await self.send({"type": "permission_closed", "id": id, "reason": reason})
+                # The request's own can_use_tool sends permission_closed with this reason.
+                future.set_result((PermissionResultDeny(message=text), None, reason))

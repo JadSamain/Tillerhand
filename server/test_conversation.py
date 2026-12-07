@@ -120,12 +120,22 @@ def test_init_becomes_ready_event():
     assert to_events(m) == [{"type": "ready", "session_id": "s1", "slash_commands": ["review"]}]
 
 
+def test_init_reports_an_allowed_permission_mode():
+    m = SystemMessage(subtype="init", data={"session_id": "s1", "permissionMode": "plan"})
+    assert to_events(m)[1] == {"type": "mode_changed", "permission_mode": "plan"}
+    for other in ["bypassPermissions", ["plan"]]:
+        m = SystemMessage(subtype="init", data={"session_id": "s1", "permissionMode": other})
+        assert [e["type"] for e in to_events(m)] == ["ready"]
+
+
 def test_result_event_lists_denied_tools_once():
     m = ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1,
                       session_id="s1", total_cost_usd=0.01, usage={"output_tokens": 3},
-                      permission_denials=[{"tool_name": "Bash"}, {"tool_name": "Edit"}, {"tool_name": "Bash"}])
+                      permission_denials=[{"tool_name": "Bash", "tool_use_id": "t1"}, {"tool_name": "Edit"},
+                                          {"tool_name": "Bash", "tool_use_id": "t2"}, "junk"])
     assert to_events(m) == [{"type": "result", "session_id": "s1", "is_error": False, "error": None,
-                             "denied": ["Bash", "Edit"], "usage": {"output_tokens": 3}, "cost_usd": 0.01}]
+                             "denied": ["Bash", "Edit"], "denied_ids": {"t1": "Bash", "t2": "Bash"},
+                             "usage": {"output_tokens": 3}, "cost_usd": 0.01}]
 
 
 def test_error_result_carries_message():

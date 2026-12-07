@@ -32,10 +32,10 @@ def make(timeout=5):
     return PermissionBroker(send=rec.send, set_mode=rec.set_mode, timeout=timeout), rec
 
 
-async def ask(broker, rec, tool, tool_input):
+async def ask(broker, rec, tool, tool_input, context=None):
     """Start a request; return its task and the permission_request event it sent."""
     count = len(rec.of("permission_request"))
-    task = asyncio.create_task(broker.can_use_tool(tool, tool_input, ToolPermissionContext()))
+    task = asyncio.create_task(broker.can_use_tool(tool, tool_input, context or ToolPermissionContext()))
     while len(rec.of("permission_request")) == count:
         await asyncio.sleep(0)
     return task, rec.of("permission_request")[-1]
@@ -170,4 +170,67 @@ def test_display_copy_is_cut_but_allow_uses_full_input():
         assert shown.endswith("… (truncated)") and len(shown) < len(content)
         await broker.answer({"id": request["id"], "allow": True})
         assert (await task).updated_input["content"] == content
+        assert request["truncated"] == ["content"]
+    asyncio.run(run())
+
+
+def test_truncated_lists_the_cut_fields():
+    async def run():
+        broker, rec = make()
+        _, request = await ask(broker, rec, "Bash", {"command": "x" * 60_000, "description": "big"})
+        assert request["truncated"] == ["command"]
+        _, request = await ask(broker, rec, "Write", {"file_path": "/tmp/a", "content": "hi"})
+        assert request["truncated"] == []
+        _, request = await ask(broker, rec, "MultiEdit", {"file_path": "/tmp/a", "edits": [
+            {"old_string": "a", "new_string": "b"}, {"old_string": "a", "new_string": "y" * 60_000}]})
+        assert request["truncated"] == ["edits.1.new_string"]
+        await broker.close_all("closed")
+    asyncio.run(run())
+
+
+def test_request_carries_tool_use_id():
+    async def run():
+        broker, rec = make()
+        task, request = await ask(broker, rec, "Bash", {"command": "ls"}, ToolPermissionContext(tool_use_id="toolu_1"))
+        assert request["tool_use_id"] == "toolu_1"
+        await broker.close_all("closed")
+        await task
+    asyncio.run(run())
+
+
+def test_answered_request_is_closed_as_answered():
+    async def run():
+        broker, rec = make()
+        task, request = await ask(broker, rec, "Bash", {"command": "ls"})
+        await broker.answer({"id": request["id"], "allow": False})
+        await task
+        assert rec.of("permission_closed") == [{"type": "permission_closed", "id": request["id"], "reason": "answered"}]
+    asyncio.run(run())
+
+
+def test_cancelled_callback_is_closed_as_cancelled():
+    async def run():
+        broker, rec = make()
+        task, request = await ask(broker, rec, "Bash", {"command": "ls"})
+        task.cancel()  # what the SDK does on the CLI's control_cancel_request
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        assert rec.of("permission_closed") == [{"type": "permission_closed", "id": request["id"], "reason": "cancelled"}]
+        assert await broker.answer({"id": request["id"], "allow": True}) == "this request is no longer pending"
+    asyncio.run(run())
+
+
+def test_allowing_enter_plan_mode_reports_plan_mode():
+    async def run():
+        broker, rec = make()
+        task, request = await ask(broker, rec, "EnterPlanMode", {})
+        await broker.answer({"id": request["id"], "allow": True})
+        assert isinstance(await task, PermissionResultAllow)
+        assert {"type": "mode_changed", "permission_mode": "plan"} in rec.events and rec.modes == []
+        task, request = await ask(broker, rec, "EnterPlanMode", {})
+        await broker.answer({"id": request["id"], "allow": False})
+        await task
+        assert rec.events.count({"type": "mode_changed", "permission_mode": "plan"}) == 1
     asyncio.run(run())

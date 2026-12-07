@@ -118,9 +118,9 @@ async def send(ws: WebSocket, event: dict):
         await ws.send_json(event)
 
 
-async def send_error(ws: WebSocket, message: str, ends_turn: bool = False):
+async def send_error(ws: WebSocket, message: str, ends_turn: bool = False, **extra):
     """ends_turn tells the browser the reply is over (a refused request leaves a running reply running)."""
-    await send(ws, {"type": "error", "message": message, "ends_turn": ends_turn})
+    await send(ws, {"type": "error", "message": message, "ends_turn": ends_turn, **extra})
 
 
 async def refuse(ws: WebSocket, message: str, code: int = 1008):
@@ -207,6 +207,12 @@ async def conversation(ws: WebSocket):
             await client.set_permission_mode(new_mode)
             await send(ws, {"type": "mode_changed", "permission_mode": new_mode})
 
+        async def change_mode(new_mode: str):
+            try:
+                await set_mode(new_mode)
+            except Exception as exc:
+                await send_error(ws, f"could not change mode: {exc}")
+
         broker = PermissionBroker(send=lambda event: send(ws, event), set_mode=set_mode)
         client = make_client(build_options(cwd=str(cwd), claude_path=CLAUDE_PATH, permission_mode=mode, resume=resume,
                                            on_stderr=on_stderr, can_use_tool=broker.can_use_tool))
@@ -227,27 +233,29 @@ async def conversation(ws: WebSocket):
                 continue
             running = turn is not None and not turn["task"].done()
             if message.get("type") == "stop":
+                # Every Stop denies what is pending, even while an earlier interrupt is still running.
+                if running:
+                    await broker.close_all("stopped")
                 # In its own task, so the browser is still read (a closed tab seen) while Claude Code stops.
                 if running and not turn["finished"] and (turn["interrupt"] is None or turn["interrupt"].done()):
                     turn["stopped"] = True
-                    await broker.close_all("stopped")
                     turn["interrupt"] = asyncio.create_task(interrupt(ws, client))
                     tasks.add(turn["interrupt"])
                 continue
             if message.get("type") == "permission":
                 error_text = await broker.answer(message)
                 if error_text is not None:
-                    await send_error(ws, error_text)
+                    # The id lets the browser put that card back to pending, with the error on it.
+                    request_id = message.get("id")
+                    await send_error(ws, error_text, permission_id=request_id if isinstance(request_id, str) else None)
                 continue
             if message.get("type") == "mode":
                 new_mode = message.get("permission_mode")
                 if not isinstance(new_mode, str) or new_mode not in ALLOWED_MODES:
                     await send_error(ws, f"permission mode not allowed: {new_mode}")
                     continue
-                try:
-                    await set_mode(new_mode)
-                except Exception as exc:
-                    await send_error(ws, f"could not change mode: {exc}")
+                # In its own task, like Stop: Claude Code may take a while to answer.
+                tasks.add(asyncio.create_task(change_mode(new_mode)))
                 continue
             if message.get("type") != "message":
                 await send_error(ws, f"unknown message type: {message.get('type')}")

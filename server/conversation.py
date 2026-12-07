@@ -113,8 +113,12 @@ def to_events(message) -> list[dict]:
             return [{"type": "text", "text": delta["text"]}]
     elif isinstance(message, SystemMessage):
         if message.subtype == "init":
-            return [{"type": "ready", "session_id": message.data.get("session_id"),
-                     "slash_commands": message.data.get("slash_commands", [])}]
+            events = [{"type": "ready", "session_id": message.data.get("session_id"),
+                       "slash_commands": message.data.get("slash_commands", [])}]
+            mode = message.data.get("permissionMode")
+            if isinstance(mode, str) and mode in ALLOWED_MODES:
+                events.append({"type": "mode_changed", "permission_mode": mode})
+            return events
     elif isinstance(message, AssistantMessage) and message.parent_tool_use_id is None:
         # Text blocks are skipped: the text already came as stream deltas. Subagents' tool calls are not shown.
         return [{"type": "tool", "id": b.id, "name": b.name, "summary": summarize_tool(b.name, b.input)}
@@ -123,13 +127,16 @@ def to_events(message) -> list[dict]:
         return [{"type": "tool_result", "id": b.tool_use_id, "is_error": bool(b.is_error), "output": tool_output(b.content)}
                 for b in message.content if isinstance(b, ToolResultBlock)]
     elif isinstance(message, ResultMessage):
-        denied = list(dict.fromkeys(d.get("tool_name") for d in message.permission_denials or []))
+        denials = [d for d in message.permission_denials or [] if isinstance(d, dict)]
+        denied = list(dict.fromkeys(d.get("tool_name") for d in denials))
         return [{
             "type": "result",
             "session_id": message.session_id,
             "is_error": message.is_error,
             "error": (message.result or message.subtype) if message.is_error else None,
             "denied": denied,
+            # tool_use_id -> tool name, so the browser can skip the denials the user made on a card.
+            "denied_ids": {d["tool_use_id"]: d.get("tool_name") for d in denials if isinstance(d.get("tool_use_id"), str)},
             "usage": message.usage,
             "cost_usd": message.total_cost_usd,
         }]
