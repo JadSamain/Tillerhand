@@ -1,0 +1,8 @@
+node_modules/
+dist/
+__pycache__/
+.pytest_cache/
+.env*
+.DS_Store
+workspace/*
+!workspace/.gitkeep

@@ -1,0 +1,6 @@
+.git
+workspace
+**/node_modules
+**/dist
+**/__pycache__
+**/.env*
