@@ -1,70 +1,148 @@
-import asyncio
 import json
+import shutil
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
-from uuid import UUID
 
-from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from claude_agent_sdk import ClaudeSDKClient, list_sessions
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-CLAUDE = "claude"
+from conversation import build_options, resolve_start_mode, to_events, user_config_dir
 
-app = FastAPI()
+CLAUDE_PATH: str | None = None
+make_client = ClaudeSDKClient
+STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    global CLAUDE_PATH
+    CLAUDE_PATH = shutil.which("claude")
+    if CLAUDE_PATH is None:
+        raise RuntimeError("claude not found in PATH. Install Claude Code first.")
+    yield
+
+
+class SameOriginOnly:
+    """Another website open in the same browser must not be able to drive Claude Code or read its data."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            headers = Headers(scope=scope)
+            origin = headers.get("origin")
+            if origin and urlsplit(origin).netloc != headers.get("host"):
+                if scope["type"] == "websocket":
+                    return await send({"type": "websocket.close", "code": 1008})
+                response = JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
+                return await response(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
+app = FastAPI(lifespan=lifespan)
+app.add_middleware(SameOriginOnly)
 # Blocks DNS rebinding: only local host names may reach the server.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
 
-@app.middleware("http")
-async def same_origin_only(request: Request, call_next):
-    # Another website open in the same browser must not be able to drive Claude Code.
-    origin = request.headers.get("origin")
-    if request.method == "POST" and origin and urlsplit(origin).netloc != request.headers.get("host"):
-        return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
-    return await call_next(request)
+@app.get("/api/projects")
+def projects():
+    latest: dict[str, int] = {}
+    for session in list_sessions():
+        if session.cwd:
+            latest[session.cwd] = max(latest.get(session.cwd, 0), session.last_modified)
+    found = [{"path": path, "last_used": used} for path, used in latest.items() if Path(path).is_dir()]
+    return sorted(found, key=lambda p: p["last_used"], reverse=True)[:50]
 
 
-class Chat(BaseModel):
-    message: str = Field(min_length=1, max_length=100_000)
-    session_id: UUID | None = None
-
-
-async def run_claude(chat: Chat):
-    args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
-    if chat.session_id:
-        args += ["--resume", str(chat.session_id)]
+async def receive_json(ws: WebSocket) -> dict | None:
+    """Next browser message as a dict, or None if it is not a JSON object."""
+    message = await ws.receive()
+    if message["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(message.get("code", 1000))
     try:
-        process = await asyncio.create_subprocess_exec(
-            CLAUDE, *args,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            limit=16 * 1024 * 1024,  # one JSON event per line, and lines can be large
-        )
-    except OSError as error:
-        yield json.dumps({"type": "result", "is_error": True, "result": str(error)}) + "\n"
-        return
+        data = json.loads(message.get("text") or "")
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+async def refuse(ws: WebSocket, message: str, code: int = 1008):
+    await ws.send_json({"type": "error", "message": message})
+    await ws.close(code)
+
+
+def folder(text) -> Path | None:
+    if not isinstance(text, str):
+        return None
     try:
-        # stdin, not argv: a message starting with "-" must never be read as an option.
-        process.stdin.write(chat.message.encode())
-        await process.stdin.drain()
-        process.stdin.close()
-        async for line in process.stdout:
-            yield line.decode(errors="replace")
-        await process.wait()
+        path = Path(text).expanduser()
+    except RuntimeError:  # ~unknownuser
+        return None
+    return path.resolve() if path.is_absolute() and path.is_dir() else None
+
+
+@app.websocket("/api/ws")
+async def conversation(ws: WebSocket):
+    await ws.accept()
+    client = None
+    try:
+        start = await receive_json(ws)
+        if not start or start.get("type") != "start":
+            return await refuse(ws, "the first message must be start")
+        cwd = folder(start.get("cwd"))
+        if cwd is None:
+            return await refuse(ws, "cwd must be the absolute path of an existing folder")
+        resume, requested = start.get("resume"), start.get("permission_mode")
+        if not all(v is None or isinstance(v, str) for v in (resume, requested)):
+            return await refuse(ws, "resume and permission_mode must be strings")
+        try:
+            mode, ignored = resolve_start_mode(requested, cwd, user_config_dir())
+        except ValueError as exc:
+            return await refuse(ws, str(exc))
+
+        client = make_client(build_options(cwd=str(cwd), claude_path=CLAUDE_PATH, permission_mode=mode, resume=resume))
+        try:
+            await client.connect()
+        except Exception as exc:
+            return await refuse(ws, str(exc) or type(exc).__name__, 1011)
+        await ws.send_json({"type": "started", "cwd": str(cwd), "permission_mode": mode, "ignored_setting": ignored})
+
+        # shortcut: one turn at a time, the socket is not read while a turn runs; step 2 adds that for Stop.
+        while True:
+            message = await receive_json(ws)
+            if message is None:
+                await ws.send_json({"type": "error", "message": "invalid message: expected a JSON object"})
+                continue
+            if message.get("type") != "message":
+                await ws.send_json({"type": "error", "message": f"unknown message type: {message.get('type')}"})
+                continue
+            text = message.get("text")
+            if not isinstance(text, str) or not 1 <= len(text) <= 100_000:
+                await ws.send_json({"type": "error", "message": "text must be 1 to 100000 characters"})
+                continue
+            try:
+                await client.query(text)
+                async for sdk_message in client.receive_response():
+                    for event in to_events(sdk_message):
+                        await ws.send_json(event)
+            except WebSocketDisconnect:
+                raise
+            except Exception as exc:
+                return await refuse(ws, str(exc) or type(exc).__name__, 1011)
+    except WebSocketDisconnect:
+        pass
     finally:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
+        # Closing the tab must not leave a claude process behind.
+        if client is not None:
+            await client.disconnect()
 
 
-@app.post("/api/chat")
-async def chat(body: Chat):
-    return StreamingResponse(run_claude(body), media_type="application/x-ndjson")
-
-
-static = Path(__file__).parent / "static"
-if static.is_dir():
-    app.mount("/", StaticFiles(directory=static, html=True))
+if STATIC_DIR.is_dir():
+    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True))
