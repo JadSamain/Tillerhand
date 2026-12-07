@@ -1,9 +1,11 @@
+import asyncio
 import json
 import shutil
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import anyio
 from claude_agent_sdk import ClaudeSDKClient, list_sessions
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse
@@ -88,10 +90,34 @@ def folder(text) -> Path | None:
     return path.resolve() if path.is_absolute() and path.is_dir() else None
 
 
+async def forward_notices(ws: WebSocket, notices: asyncio.Queue):
+    while True:
+        line = (await notices.get()).rstrip()
+        if line.strip():
+            await ws.send_json({"type": "notice", "text": line})
+
+
+async def run_turn(ws: WebSocket, client, text: str, turn: dict):
+    """One turn: query, then forward events until the SDK's response ends (it must be drained, even after Stop)."""
+    try:
+        await client.query(text)
+        async for sdk_message in client.receive_response():
+            for event in to_events(sdk_message):
+                if event["type"] == "result":
+                    turn["finished"] = True
+                    event["stopped"] = turn["stopped"]
+                await ws.send_json(event)
+        if not turn["finished"]:
+            await ws.send_json({"type": "error", "message": "Claude Code ended the turn without a result"})
+    except Exception as exc:
+        await refuse(ws, str(exc) or type(exc).__name__, 1011)
+
+
 @app.websocket("/api/ws")
 async def conversation(ws: WebSocket):
     await ws.accept()
     client = None
+    tasks: set[asyncio.Task] = set()
     try:
         start = await receive_json(ws)
         if not start or start.get("type") != "start":
@@ -114,18 +140,37 @@ async def conversation(ws: WebSocket):
         except ValueError as exc:
             return await refuse(ws, str(exc))
 
-        client = make_client(build_options(cwd=str(cwd), claude_path=CLAUDE_PATH, permission_mode=mode, resume=resume))
+        loop = asyncio.get_running_loop()
+        notices: asyncio.Queue[str] = asyncio.Queue()
+
+        def on_stderr(line: str):
+            # The SDK may call this from another thread; asyncio queues are not thread-safe.
+            loop.call_soon_threadsafe(notices.put_nowait, line)
+
+        client = make_client(build_options(cwd=str(cwd), claude_path=CLAUDE_PATH, permission_mode=mode, resume=resume,
+                                           on_stderr=on_stderr))
         try:
             await client.connect()
         except Exception as exc:
             return await refuse(ws, str(exc) or type(exc).__name__, 1011)
         await ws.send_json({"type": "started", "cwd": str(cwd), "permission_mode": mode, "ignored_setting": ignored})
+        tasks.add(asyncio.create_task(forward_notices(ws, notices)))
 
-        # shortcut: one turn at a time, the socket is not read while a turn runs; step 2 adds that for Stop.
+        # This coroutine keeps reading the browser while a turn runs, so Stop and a closed tab are seen at once.
+        turn = None
         while True:
             message = await receive_json(ws)
             if message is None:
                 await ws.send_json({"type": "error", "message": "invalid message: expected a JSON object"})
+                continue
+            running = turn is not None and not turn["task"].done()
+            if message.get("type") == "stop":
+                if running and not turn["stopped"] and not turn["finished"]:
+                    turn["stopped"] = True
+                    try:
+                        await client.interrupt()
+                    except Exception as exc:
+                        await ws.send_json({"type": "error", "message": f"could not stop: {exc}"})
                 continue
             if message.get("type") != "message":
                 await ws.send_json({"type": "error", "message": f"unknown message type: {message.get('type')}"})
@@ -134,25 +179,23 @@ async def conversation(ws: WebSocket):
             if not isinstance(text, str) or not 1 <= len(text) <= 100_000:
                 await ws.send_json({"type": "error", "message": "text must be 1 to 100000 characters"})
                 continue
-            try:
-                await client.query(text)
-                finished = False
-                async for sdk_message in client.receive_response():
-                    for event in to_events(sdk_message):
-                        finished = finished or event["type"] == "result"
-                        await ws.send_json(event)
-                if not finished:
-                    await ws.send_json({"type": "error", "message": "Claude Code ended the turn without a result"})
-            except WebSocketDisconnect:
-                raise
-            except Exception as exc:
-                return await refuse(ws, str(exc) or type(exc).__name__, 1011)
+            if running:
+                await ws.send_json({"type": "error", "message": "a reply is already running"})
+                continue
+            turn = {"stopped": False, "finished": False}
+            turn["task"] = asyncio.create_task(run_turn(ws, client, text, turn))
+            tasks.add(turn["task"])
     except WebSocketDisconnect:
         pass
     finally:
-        # Closing the tab must not leave a claude process behind.
-        if client is not None:
-            await client.disconnect()
+        for task in tasks:
+            task.cancel()
+        # Shielded: if this handler is itself cancelled, cleanup must still finish.
+        with anyio.CancelScope(shield=True):
+            await asyncio.gather(*tasks, return_exceptions=True)
+            # Closing the tab must not leave a claude process behind.
+            if client is not None:
+                await client.disconnect()
 
 
 if STATIC_DIR.is_dir():

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 
 import pytest
 from claude_agent_sdk import ResultMessage, SDKSessionInfo, SystemMessage
@@ -30,6 +31,11 @@ class FakeClient:
         self.fail_connect = None
         self.fail_query = None
         self.script = SCRIPT
+        self.interrupts = 0
+        self.blocking = False  # the turn waits after its text until interrupt() releases it
+        self.cancelled = False
+        self.stderr_lines = []
+        self.released = None
 
     async def connect(self):
         if self.fail_connect:
@@ -42,8 +48,25 @@ class FakeClient:
         self.queries.append(text)
 
     async def receive_response(self):
-        for message in self.script:
+        for line in self.stderr_lines:
+            self.options.stderr(line)
+        await asyncio.sleep(0.05)  # the SDK reads stderr in its own task: give the notices time to go out
+        for message in self.script[:-1]:
             yield message
+        if self.blocking:
+            self.released = self.released or asyncio.Event()
+            try:
+                await self.released.wait()
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+        for message in self.script[-1:]:
+            yield message
+
+    async def interrupt(self):
+        self.interrupts += 1
+        self.released = self.released or asyncio.Event()
+        self.released.set()
 
     async def disconnect(self):
         self.disconnected = True
@@ -229,6 +252,74 @@ def test_closing_tab_mid_turn_disconnects_client(tmp_path, fake):
         ws.send_json({"type": "message", "text": "hi"})
         assert ws.receive_json()["type"] == "ready"
     assert fake.disconnected
+
+
+def start_turn(ws, tmp_path, text="hi"):
+    ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+    ws.send_json({"type": "message", "text": text})
+    assert [ws.receive_json()["type"] for _ in range(2)] == ["ready", "text"]
+
+
+def test_stop_interrupts_running_turn(tmp_path, fake):
+    fake.blocking = True
+    with client.websocket_connect(WS) as ws:
+        start_turn(ws, tmp_path)
+        ws.send_json({"type": "stop"})
+        result = ws.receive_json()
+    assert fake.interrupts == 1
+    assert result["type"] == "result" and result["stopped"] is True
+
+
+def test_double_stop_and_late_stop_are_harmless(tmp_path, fake):
+    fake.blocking = True
+    with client.websocket_connect(WS) as ws:
+        start_turn(ws, tmp_path)
+        ws.send_json({"type": "stop"}); ws.send_json({"type": "stop"})
+        assert ws.receive_json()["type"] == "result"
+        ws.send_json({"type": "stop"})
+        fake.blocking = False
+        ws.send_json({"type": "message", "text": "again"})
+        assert [ws.receive_json()["type"] for _ in range(3)] == ["ready", "text", "result"]
+    assert fake.interrupts == 1 and fake.queries == ["hi", "again"]
+
+
+def test_message_during_turn_is_refused(tmp_path, fake):
+    fake.blocking = True
+    with client.websocket_connect(WS) as ws:
+        start_turn(ws, tmp_path)
+        ws.send_json({"type": "message", "text": "more"})
+        assert ws.receive_json() == {"type": "error", "message": "a reply is already running"}
+        ws.send_json({"type": "stop"})
+        assert ws.receive_json()["type"] == "result"
+    assert fake.queries == ["hi"]
+
+
+def test_closing_tab_mid_turn_disconnects_promptly(tmp_path, fake):
+    fake.blocking = True  # a long, silent tool run: nothing is sent to the browser
+    with client.websocket_connect(WS) as ws:
+        start_turn(ws, tmp_path)
+        # Only the browser's close, as uvicorn delivers it; leaving the block would also cancel the app.
+        ws.close()
+        deadline = time.monotonic() + 1
+        while not fake.disconnected and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert fake.disconnected and fake.cancelled
+
+
+def test_stderr_lines_become_notices(tmp_path, fake):
+    fake.stderr_lines = ["warning: x", "  "]
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+        ws.send_json({"type": "message", "text": "hi"})
+        events = [ws.receive_json() for _ in range(4)]
+    assert events[0] == {"type": "notice", "text": "warning: x"}
+    assert [e["type"] for e in events] == ["notice", "ready", "text", "result"]
+
+
+def test_result_has_stopped_false_normally(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        start_turn(ws, tmp_path)
+        assert ws.receive_json()["stopped"] is False
 
 
 def test_closing_tab_disconnects_client(tmp_path, fake):
