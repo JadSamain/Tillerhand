@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from conversation import build_options, resolve_start_mode, to_events, user_config_dir
+from conversation import build_options, global_config_path, is_trusted, resolve_start_mode, to_events, user_config_dir
 
 CLAUDE_PATH: str | None = None
 make_client = ClaudeSDKClient
@@ -102,6 +102,13 @@ async def conversation(ws: WebSocket):
         resume, requested = start.get("resume"), start.get("permission_mode")
         if not all(v is None or isinstance(v, str) for v in (resume, requested)):
             return await refuse(ws, "resume and permission_mode must be strings")
+        trust = start.get("trust", False)
+        if not isinstance(trust, bool):
+            return await refuse(ws, "trust must be true or false")
+        # Like the CLI's trust dialog: a folder's hooks and allow rules apply only once the user trusts it.
+        if not trust and not is_trusted(cwd, global_config_path()):
+            await ws.send_json({"type": "untrusted", "cwd": str(cwd)})
+            return await ws.close(1008)
         try:
             mode, ignored = resolve_start_mode(requested, cwd, user_config_dir())
         except ValueError as exc:
@@ -129,9 +136,13 @@ async def conversation(ws: WebSocket):
                 continue
             try:
                 await client.query(text)
+                finished = False
                 async for sdk_message in client.receive_response():
                     for event in to_events(sdk_message):
+                        finished = finished or event["type"] == "result"
                         await ws.send_json(event)
+                if not finished:
+                    await ws.send_json({"type": "error", "message": "Claude Code ended the turn without a result"})
             except WebSocketDisconnect:
                 raise
             except Exception as exc:

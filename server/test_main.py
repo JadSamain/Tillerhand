@@ -1,9 +1,13 @@
+import asyncio
+import json
+
 import pytest
 from claude_agent_sdk import ResultMessage, SDKSessionInfo, SystemMessage
 from claude_agent_sdk.types import StreamEvent
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+import conversation
 import main
 
 client = TestClient(main.app, base_url="http://localhost")
@@ -25,6 +29,7 @@ class FakeClient:
         self.queries = []
         self.fail_connect = None
         self.fail_query = None
+        self.script = SCRIPT
 
     async def connect(self):
         if self.fail_connect:
@@ -37,7 +42,7 @@ class FakeClient:
         self.queries.append(text)
 
     async def receive_response(self):
-        for message in SCRIPT:
+        for message in self.script:
             yield message
 
     async def disconnect(self):
@@ -48,7 +53,15 @@ class FakeClient:
 def config_dir(tmp_path_factory, monkeypatch):
     path = tmp_path_factory.mktemp("claude-config")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(path))
+    monkeypatch.setattr(conversation, "MANAGED_SETTINGS", path / "managed-settings.json")
+    # Every test folder lives under the pytest base temp dir: trust it, as the CLI's trust dialog would.
+    trust(path, tmp_path_factory.getbasetemp().resolve())
     return path
+
+
+def trust(config_dir, *folders):
+    projects = {str(f): {"hasTrustDialogAccepted": True} for f in folders}
+    (config_dir / ".claude.json").write_text(json.dumps({"projects": projects}))
 
 
 @pytest.fixture
@@ -71,6 +84,12 @@ def info(**kw):
 def test_refuses_foreign_host_and_origin_on_http():
     assert client.get("/api/projects", headers={"host": "evil.test"}).status_code == 400
     assert client.get("/api/projects", headers={"origin": "http://evil.test"}).status_code == 403
+
+
+def test_refuses_foreign_host_on_websocket():
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("ws://evil.test/api/ws") as ws:
+            ws.receive_json()
 
 
 def test_refuses_foreign_origin_on_websocket():
@@ -142,6 +161,73 @@ def test_turn_failure_reports_error(tmp_path, fake):
         ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
         ws.send_json({"type": "message", "text": "hi"})
         assert ws.receive_json() == {"type": "error", "message": "claude exited"}
+    assert fake.disconnected
+
+
+def test_untrusted_folder_asks_for_trust_first(tmp_path, fake, config_dir):
+    trust(config_dir)
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)})
+        assert ws.receive_json() == {"type": "untrusted", "cwd": str(tmp_path.resolve())}
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+    assert fake.options is None and fake.connected is False
+
+
+def test_trusting_a_folder_starts_it(tmp_path, fake, config_dir):
+    trust(config_dir)
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path), "trust": True})
+        assert ws.receive_json()["type"] == "started"
+    assert fake.connected
+
+
+def test_folder_under_trusted_parent_starts_directly(tmp_path, fake, config_dir):
+    (tmp_path / "repo").mkdir()
+    trust(config_dir, tmp_path.resolve())
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path / "repo")})
+        assert ws.receive_json()["type"] == "started"
+
+
+def test_malformed_global_config_means_untrusted(tmp_path, fake, config_dir):
+    (config_dir / ".claude.json").write_text("{not json")
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)})
+        assert ws.receive_json()["type"] == "untrusted"
+
+
+def test_non_bool_trust_is_refused(tmp_path, fake, config_dir):
+    trust(config_dir)
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path), "trust": "yes"})
+        assert ws.receive_json()["type"] == "error"
+    assert fake.options is None
+
+
+def test_turn_without_result_reports_error(tmp_path, fake):
+    fake.script = SCRIPT[:2]
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+        ws.send_json({"type": "message", "text": "hi"})
+        assert [ws.receive_json()["type"] for _ in range(2)] == ["ready", "text"]
+        assert ws.receive_json() == {"type": "error", "message": "Claude Code ended the turn without a result"}
+        ws.send_json({"type": "message", "text": "again"})
+        assert ws.receive_json()["type"] == "ready"
+
+
+def test_closing_tab_mid_turn_disconnects_client(tmp_path, fake):
+    async def endless():
+        yield SCRIPT[0]
+        while True:
+            await asyncio.sleep(0.01)
+            yield SCRIPT[1]
+
+    fake.receive_response = endless
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+        ws.send_json({"type": "message", "text": "hi"})
+        assert ws.receive_json()["type"] == "ready"
     assert fake.disconnected
 
 

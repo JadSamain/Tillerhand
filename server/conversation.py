@@ -2,16 +2,44 @@
 
 import json
 import os
+import sys
 from pathlib import Path
 
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, StreamEvent, SystemMessage
 
 # Never bypassPermissions, dontAsk or auto: Tillerhand must not weaken Claude Code's safety.
 ALLOWED_MODES = frozenset({"default", "acceptEdits", "plan"})
+# Settings an administrator manages; they beat every other settings file.
+MANAGED_SETTINGS = Path(
+    "/Library/Application Support/ClaudeCode/managed-settings.json" if sys.platform == "darwin"
+    else "/etc/claude-code/managed-settings.json"
+)
 
 
 def user_config_dir() -> Path:
     return Path(os.environ["CLAUDE_CONFIG_DIR"]) if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home() / ".claude"
+
+
+def global_config_path() -> Path:
+    """Claude Code's global state file, where the trust dialog's answers are kept."""
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        return Path(os.environ["CLAUDE_CONFIG_DIR"]) / ".claude.json"
+    return Path.home() / ".claude.json"
+
+
+def is_trusted(cwd: Path, global_config: Path) -> bool:
+    """True if the user accepted Claude Code's trust dialog for cwd or one of its parents. Read only."""
+    try:
+        projects = json.loads(global_config.read_text())["projects"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not isinstance(projects, dict):
+        return False
+    for folder in (cwd, *cwd.parents):
+        entry = projects.get(str(folder))
+        if isinstance(entry, dict) and entry.get("hasTrustDialogAccepted") is True:
+            return True
+    return False
 
 
 def resolve_start_mode(requested: str | None, cwd: Path, config_dir: Path) -> tuple[str, str | None]:
@@ -20,13 +48,14 @@ def resolve_start_mode(requested: str | None, cwd: Path, config_dir: Path) -> tu
         if requested not in ALLOWED_MODES:
             raise ValueError(f"permission mode not allowed: {requested}")
         return requested, None
-    # Claude Code's priority order: project local, project shared, user.
-    for path in (cwd / ".claude" / "settings.local.json", cwd / ".claude" / "settings.json", config_dir / "settings.json"):
+    # Claude Code's priority order: managed, project local, project shared, user.
+    for path in (MANAGED_SETTINGS, cwd / ".claude" / "settings.local.json", cwd / ".claude" / "settings.json",
+                 config_dir / "settings.json"):
         try:
             mode = json.loads(path.read_text())["permissions"]["defaultMode"]
         except (OSError, ValueError, KeyError, TypeError):
             continue
-        return (mode, None) if mode in ALLOWED_MODES else ("default", str(mode))
+        return (mode, None) if isinstance(mode, str) and mode in ALLOWED_MODES else ("default", str(mode))
     return "default", None
 
 

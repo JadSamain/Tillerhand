@@ -4,7 +4,15 @@ import pytest
 from claude_agent_sdk import ResultMessage, SystemMessage
 from claude_agent_sdk.types import StreamEvent
 
-from conversation import build_options, resolve_start_mode, to_events
+import conversation
+from conversation import build_options, global_config_path, is_trusted, resolve_start_mode, to_events
+
+
+@pytest.fixture(autouse=True)
+def managed(tmp_path, monkeypatch):
+    path = tmp_path / "managed-settings.json"
+    monkeypatch.setattr(conversation, "MANAGED_SETTINGS", path)
+    return path
 
 
 def write_settings(path, mode):
@@ -46,6 +54,52 @@ def test_broken_settings_file_is_skipped(tmp_path):
     (tmp_path / ".claude").mkdir()
     (tmp_path / ".claude" / "settings.json").write_text("{not json")
     assert resolve_start_mode(None, tmp_path, tmp_path / "cfg") == ("default", None)
+
+
+def test_non_string_setting_is_ignored(tmp_path):
+    write_settings(tmp_path / "cfg" / "settings.json", ["plan"])
+    assert resolve_start_mode(None, tmp_path, tmp_path / "cfg") == ("default", "['plan']")
+
+
+def test_managed_setting_wins_over_all(tmp_path, managed):
+    write_settings(tmp_path / "cfg" / "settings.json", "acceptEdits")
+    write_settings(tmp_path / ".claude" / "settings.local.json", "acceptEdits")
+    write_settings(managed, "plan")
+    assert resolve_start_mode(None, tmp_path, tmp_path / "cfg") == ("plan", None)
+
+
+def test_global_config_path_follows_config_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    assert global_config_path() == tmp_path / ".claude.json"
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    assert global_config_path() == tmp_path / "home" / ".claude.json"
+
+
+def trust_config(tmp_path, projects):
+    path = tmp_path / ".claude.json"
+    path.write_text(json.dumps({"projects": projects}))
+    return path
+
+
+def test_trusted_folder_and_its_subfolders(tmp_path):
+    config = trust_config(tmp_path, {str(tmp_path / "dev"): {"hasTrustDialogAccepted": True}})
+    assert is_trusted(tmp_path / "dev", config)
+    assert is_trusted(tmp_path / "dev" / "repo" / "sub", config)
+    assert not is_trusted(tmp_path / "other", config)
+
+
+def test_untrusted_when_config_is_missing_malformed_or_wrong(tmp_path):
+    folder = tmp_path / "dev"
+    assert not is_trusted(folder, tmp_path / "missing.json")
+    (tmp_path / "bad.json").write_text("{not json")
+    assert not is_trusted(folder, tmp_path / "bad.json")
+    (tmp_path / "list.json").write_text("[]")
+    assert not is_trusted(folder, tmp_path / "list.json")
+    assert not is_trusted(folder, trust_config(tmp_path, []))
+    assert not is_trusted(folder, trust_config(tmp_path, {str(folder): {"hasTrustDialogAccepted": "true"}}))
+    assert not is_trusted(folder, trust_config(tmp_path, {str(folder): True}))
+    assert not is_trusted(folder, trust_config(tmp_path, {str(folder): {"hasTrustDialogAccepted": False}}))
 
 
 def test_options_use_host_claude_and_all_settings():
