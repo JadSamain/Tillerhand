@@ -1,0 +1,173 @@
+import asyncio
+
+from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny, ToolPermissionContext
+
+from permissions import PermissionBroker
+
+QUESTIONS = [
+    {"question": "Tea or coffee?", "header": "Drink", "multiSelect": False,
+     "options": [{"label": "Tea", "description": ""}, {"label": "Coffee", "description": ""}]},
+    {"question": "Which days?", "header": "Days", "multiSelect": True,
+     "options": [{"label": "Mon", "description": ""}, {"label": "Tue", "description": ""}]},
+]
+
+
+class Recorder:
+    def __init__(self):
+        self.events = []
+        self.modes = []
+
+    async def send(self, event):
+        self.events.append(event)
+
+    async def set_mode(self, mode):
+        self.modes.append(mode)
+
+    def of(self, type):
+        return [e for e in self.events if e["type"] == type]
+
+
+def make(timeout=5):
+    rec = Recorder()
+    return PermissionBroker(send=rec.send, set_mode=rec.set_mode, timeout=timeout), rec
+
+
+async def ask(broker, rec, tool, tool_input):
+    """Start a request; return its task and the permission_request event it sent."""
+    count = len(rec.of("permission_request"))
+    task = asyncio.create_task(broker.can_use_tool(tool, tool_input, ToolPermissionContext()))
+    while len(rec.of("permission_request")) == count:
+        await asyncio.sleep(0)
+    return task, rec.of("permission_request")[-1]
+
+
+async def still_pending(task):
+    await asyncio.sleep(0.01)
+    return not task.done()
+
+
+def test_allow_returns_original_input():
+    async def run():
+        broker, rec = make()
+        task, request = await ask(broker, rec, "Bash", {"command": "rm -rf build"})
+        assert request["kind"] == "tool" and request["summary"] == "rm -rf build" and request["tool"] == "Bash"
+        assert await broker.answer({"id": request["id"], "allow": True}) is None
+        result = await task
+        assert isinstance(result, PermissionResultAllow) and result.updated_input == {"command": "rm -rf build"}
+    asyncio.run(run())
+
+
+def test_deny_with_and_without_message():
+    async def run():
+        broker, rec = make()
+        task, request = await ask(broker, rec, "Bash", {"command": "ls"})
+        await broker.answer({"id": request["id"], "allow": False})
+        result = await task
+        assert isinstance(result, PermissionResultDeny) and result.message == "The user denied this in Tillerhand."
+        task, request = await ask(broker, rec, "Bash", {"command": "ls"})
+        await broker.answer({"id": request["id"], "allow": False, "message": "use make clean"})
+        assert (await task).message == "use make clean"
+    asyncio.run(run())
+
+
+def test_timeout_denies_and_tells_browser():
+    async def run():
+        broker, rec = make(timeout=0.05)
+        task, request = await ask(broker, rec, "Bash", {"command": "ls"})
+        result = await task
+        assert isinstance(result, PermissionResultDeny) and "10 minutes" in result.message
+        assert rec.of("permission_closed") == [{"type": "permission_closed", "id": request["id"], "reason": "timeout"}]
+        assert await broker.answer({"id": request["id"], "allow": True}) == "this request is no longer pending"
+    asyncio.run(run())
+
+
+def test_close_all_denies_every_pending_request():
+    async def run():
+        broker, rec = make()
+        first, _ = await ask(broker, rec, "Bash", {"command": "a"})
+        second, _ = await ask(broker, rec, "Bash", {"command": "b"})
+        await broker.close_all("stopped")
+        for task in (first, second):
+            result = await task
+            assert isinstance(result, PermissionResultDeny) and result.message == "Stopped in Tillerhand."
+        assert [e["reason"] for e in rec.of("permission_closed")] == ["stopped", "stopped"]
+    asyncio.run(run())
+
+
+def test_parallel_requests_resolve_independently():
+    async def run():
+        broker, rec = make()
+        first, r1 = await ask(broker, rec, "Bash", {"command": "a"})
+        second, r2 = await ask(broker, rec, "Bash", {"command": "b"})
+        assert r1["id"] != r2["id"]
+        await broker.answer({"id": r2["id"], "allow": True})
+        await broker.answer({"id": r1["id"], "allow": False})
+        assert isinstance(await first, PermissionResultDeny)
+        assert (await second).updated_input == {"command": "b"}
+    asyncio.run(run())
+
+
+def test_bad_answers_keep_request_pending():
+    async def run():
+        broker, rec = make()
+        task, request = await ask(broker, rec, "Bash", {"command": "ls"})
+        for bad in [{"id": request["id"], "allow": "yes"}, {"id": "nope", "allow": True}, {"id": 3, "allow": True},
+                    {"id": request["id"], "allow": False, "message": "x" * 2001},
+                    {"id": request["id"], "allow": False, "message": 5}]:
+            assert isinstance(await broker.answer(bad), str), bad
+        assert await still_pending(task)
+        assert await broker.answer({"id": request["id"], "allow": True}) is None
+        assert isinstance(await task, PermissionResultAllow)
+    asyncio.run(run())
+
+
+def test_question_answers():
+    async def run():
+        broker, rec = make()
+        task, request = await ask(broker, rec, "AskUserQuestion", {"questions": QUESTIONS})
+        assert request["kind"] == "question"
+        id = request["id"]
+        for bad in [{"Nope?": "x"}, {"Tea or coffee?": ""}, {"Which days?": ["Mon", 3]}, {"Which days?": []},
+                    {}, "Coffee", None]:
+            assert isinstance(await broker.answer({"id": id, "allow": True, "answers": bad}), str), bad
+        assert isinstance(await broker.answer({"id": id, "allow": True}), str)
+        assert await still_pending(task)
+        answers = {"Tea or coffee?": "Coffee", "Which days?": ["Mon", "Tue"]}
+        assert await broker.answer({"id": id, "allow": True, "answers": answers}) is None
+        result = await task
+        assert isinstance(result, PermissionResultAllow)
+        assert result.updated_input == {"questions": QUESTIONS, "answers": answers}
+    asyncio.run(run())
+
+
+def test_plan_approval_switches_mode_first():
+    async def run():
+        broker, rec = make()
+        task, request = await ask(broker, rec, "ExitPlanMode", {"plan": "1. do x"})
+        assert request["kind"] == "plan"
+        for bad in [{"mode": "bypassPermissions"}, {}, {"mode": ["default"]}, {"mode": "plan"}]:
+            assert isinstance(await broker.answer({"id": request["id"], "allow": True, **bad}), str), bad
+        assert rec.modes == [] and await still_pending(task)
+        assert await broker.answer({"id": request["id"], "allow": True, "mode": "acceptEdits"}) is None
+        result = await task
+        assert rec.modes == ["acceptEdits"]
+        assert isinstance(result, PermissionResultAllow) and result.updated_input == {"plan": "1. do x"}
+
+        task, request = await ask(broker, rec, "ExitPlanMode", {"plan": "1. do x"})
+        await broker.answer({"id": request["id"], "allow": False, "message": "add tests"})
+        result = await task
+        assert isinstance(result, PermissionResultDeny) and result.message == "add tests"
+        assert rec.modes == ["acceptEdits"]
+    asyncio.run(run())
+
+
+def test_display_copy_is_cut_but_allow_uses_full_input():
+    async def run():
+        broker, rec = make()
+        content = "x" * 60_000
+        task, request = await ask(broker, rec, "Write", {"file_path": "/tmp/a", "content": content})
+        shown = request["input"]["content"]
+        assert shown.endswith("… (truncated)") and len(shown) < len(content)
+        await broker.answer({"id": request["id"], "allow": True})
+        assert (await task).updated_input["content"] == content
+    asyncio.run(run())
