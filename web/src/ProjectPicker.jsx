@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
 
-function lastUsed(ms) {
+export function lastUsed(ms) {
   const minutes = Math.round((ms - Date.now()) / 60000)
   if (minutes > -60) return relative.format(minutes, 'minute')
   if (minutes > -60 * 24) return relative.format(Math.round(minutes / 60), 'hour')

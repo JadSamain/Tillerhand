@@ -23,3 +23,17 @@ button { font: inherit; padding: 0.4rem 1rem; white-space: nowrap; }
 .trust h2 { margin-top: 0; }
 .trust code { overflow-wrap: anywhere; }
 .trust div { display: flex; gap: 0.5rem; }
+.muted { opacity: 0.7; font-style: italic; }
+.warnings { margin: 0 0 1rem; font-size: 0.85rem; opacity: 0.8; }
+.warnings pre, .tool pre { margin: 0.25rem 0 0; padding: 0.5rem; max-height: 20rem; overflow: auto; background: #8881; border-radius: 0.25rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; }
+.tool { margin: 0.25rem 0; font-size: 0.9rem; }
+.tool summary { cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool.error summary span { color: #d33; }
+.markdown { overflow-wrap: anywhere; }
+.markdown pre { overflow: auto; padding: 0.5rem; background: #8881; border-radius: 0.25rem; }
+.markdown table { border-collapse: collapse; }
+.markdown th, .markdown td { border: 1px solid #8884; padding: 0.25rem 0.5rem; }
+.history ul { list-style: none; padding: 0; margin: 1rem 0 0; }
+.history li button { width: 100%; display: flex; justify-content: space-between; gap: 1rem; text-align: left; margin-bottom: 0.25rem; }
+.history li span { overflow-wrap: anywhere; }
+.history li small { opacity: 0.7; white-space: nowrap; }

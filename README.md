@@ -15,6 +15,14 @@ A local, open-source web interface for the Claude Code installed on your machine
 
 It builds the interface when needed, starts the server on http://localhost:8787 (this machine only) and opens it in your browser. Pick a folder, then chat. Stop with Ctrl+C.
 
+In a conversation:
+
+- Replies render as Markdown (raw HTML is never rendered).
+- Each tool Claude uses (a command, a file read or edit…) shows as a folded line under the reply; open it to see the output.
+- **Stop** (or Escape) interrupts the current reply; the conversation goes on.
+- Warnings Claude Code prints are kept apart, in a folded "Claude Code warnings" line.
+- **History** lists the folder's past conversations; pick one to see it and continue it.
+
 - Tillerhand drives your own `claude` with your own settings and sign-in. It installs nothing and never touches your credentials.
 - Opening a folder you have not trusted in Claude Code asks you to confirm first, like the CLI's trust dialog: a folder's settings can run hooks and pre-approve actions. Tillerhand does not record your answer.
 - If your default permission mode is `bypassPermissions` (or any mode other than default, `acceptEdits` and `plan`), Tillerhand does not honour it and starts in normal mode.
@@ -24,6 +32,7 @@ It builds the interface when needed, starts the server on http://localhost:8787 
 
 ```sh
 cd server && uv run pytest -q
+cd web && npm test
 ```
 
 See [ROADMAP.md](ROADMAP.md) for what comes next.

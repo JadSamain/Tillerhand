@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import Composer from './Composer.jsx'
+import History from './History.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
 import Thread from './Thread.jsx'
 import { useConversation } from './useConversation.js'
@@ -8,7 +9,9 @@ const STORED_CWD = 'tillerhand.cwd'
 
 export default function App() {
   const [cwd, setCwd] = useState(() => localStorage.getItem(STORED_CWD))
-  const { status, messages, info, untrusted, send, restart, trustAndOpen } = useConversation(cwd)
+  const [resumeId, setResumeId] = useState(null)
+  const [showHistory, setShowHistory] = useState(false)
+  const { status, messages, notices, info, untrusted, send, stop, restart, trustAndOpen } = useConversation(cwd, resumeId)
 
   // Remember a folder only once it really opened, so a reload never reopens a folder that failed.
   useEffect(() => {
@@ -17,7 +20,21 @@ export default function App() {
 
   function choose(path) {
     if (!path) localStorage.removeItem(STORED_CWD)
+    setResumeId(null)
+    setShowHistory(false)
     setCwd(path)
+  }
+
+  function newChat() {
+    setResumeId(null)
+    setShowHistory(false)
+    restart()
+  }
+
+  function resume(id) {
+    setShowHistory(false)
+    setResumeId(id)
+    if (id === resumeId) restart()
   }
 
   if (!cwd) {
@@ -53,17 +70,30 @@ export default function App() {
       <header>
         <h1>Tillerhand</h1>
         <code className="cwd" title={info?.cwd ?? cwd}>{info?.cwd ?? cwd}</code>
-        {!failedToOpen && <button type="button" onClick={restart}>New chat</button>}
+        <button type="button" aria-pressed={showHistory} onClick={() => setShowHistory((v) => !v)}>History</button>
+        {!failedToOpen && <button type="button" onClick={newChat}>New chat</button>}
         <button type="button" onClick={() => choose(null)}>Change folder</button>
       </header>
       {info?.ignored_setting && (
         <p className="notice">Normal mode: your "{info.ignored_setting}" default is not used in Tillerhand.</p>
       )}
-      <Thread messages={messages} busy={status === 'busy'} />
-      {failedToOpen ? (
-        <p><button type="button" onClick={() => choose(null)}>Back to folders</button></p>
+      {notices.length > 0 && (
+        <details className="warnings">
+          <summary>Claude Code warnings ({notices.length})</summary>
+          <pre>{notices.join('\n')}</pre>
+        </details>
+      )}
+      {showHistory ? (
+        <History cwd={info?.cwd ?? cwd} onPick={resume} />
       ) : (
-        <Composer onSend={send} disabled={status !== 'idle'} />
+        <>
+          <Thread messages={messages} busy={status === 'busy'} />
+          {failedToOpen ? (
+            <p><button type="button" onClick={() => choose(null)}>Back to folders</button></p>
+          ) : (
+            <Composer onSend={send} onStop={stop} busy={status === 'busy'} disabled={status !== 'idle'} />
+          )}
+        </>
       )}
     </main>
   )
