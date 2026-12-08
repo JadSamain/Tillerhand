@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from claude_agent_sdk import (AssistantMessage, CanUseToolShadowedWarning, ClaudeAgentOptions, ResultMessage, StreamEvent,
-                              SystemMessage, ToolResultBlock, ToolUseBlock, UserMessage)
+                              SystemMessage, TextBlock, ToolResultBlock, ToolUseBlock, UserMessage)
 
 # Calls the user's settings or mode already allow never reach can_use_tool: that is wanted, not a problem.
 warnings.filterwarnings("ignore", category=CanUseToolShadowedWarning)
@@ -204,8 +204,11 @@ def to_events(message) -> list[dict]:
                 events.append({"type": "mode_changed", "permission_mode": mode})
             return events
     elif isinstance(message, AssistantMessage) and message.parent_tool_use_id is None:
-        # Text blocks are skipped: the text already came as stream deltas. Subagents' tool calls are not shown.
-        return [tool_event(b) for b in message.content if isinstance(b, ToolUseBlock)]
+        # Text blocks are skipped: the text already came as stream deltas, except in the messages Claude Code writes
+        # itself (a local command's output, an API error), which are never streamed. Subagents' tool calls are not shown.
+        synthetic = message.model == "<synthetic>"
+        return [tool_event(b) if isinstance(b, ToolUseBlock) else {"type": "text", "text": b.text}
+                for b in message.content if isinstance(b, ToolUseBlock) or (synthetic and isinstance(b, TextBlock))]
     elif isinstance(message, UserMessage) and message.parent_tool_use_id is None and isinstance(message.content, list):
         return [{"type": "tool_result", "id": b.tool_use_id, "is_error": bool(b.is_error), "output": tool_output(b.content)}
                 for b in message.content if isinstance(b, ToolResultBlock)]

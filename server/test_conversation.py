@@ -180,6 +180,12 @@ def test_tool_use_becomes_tool_event():
     assert to_events(TOOL_USE) == [{"type": "tool", "id": "t1", "name": "Bash", "summary": "ls"}]
 
 
+def test_synthetic_text_is_shown():
+    # A local command's output (/context) comes whole in a <synthetic> message, never as stream deltas.
+    m = AssistantMessage(content=[TextBlock("## Context Usage")], model="<synthetic>")
+    assert to_events(m) == [{"type": "text", "text": "## Context Usage"}]
+
+
 def test_tool_result_becomes_event():
     assert to_events(TOOL_RESULT) == [{"type": "tool_result", "id": "t1", "is_error": False, "output": "out"}]
     m = UserMessage(content=[ToolResultBlock(tool_use_id="t1", content="out", is_error=None)])
