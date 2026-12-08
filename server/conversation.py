@@ -210,7 +210,8 @@ def command_names(server_info) -> list[str]:
     commands = server_info.get("commands") if isinstance(server_info, dict) else None
     if not isinstance(commands, list):
         return []
-    return [c["name"] for c in commands if isinstance(c, dict) and isinstance(c.get("name"), str)]
+    names = [c["name"] for c in commands if isinstance(c, dict) and isinstance(c.get("name"), str)]
+    return [n for n in names if not n.startswith("__")]  # internal commands
 
 
 def to_events(message) -> list[dict]:
@@ -221,9 +222,9 @@ def to_events(message) -> list[dict]:
             return [{"type": "text", "text": delta["text"]}]
     elif isinstance(message, SystemMessage):
         if message.subtype == "init":
-            # Commands that only work in the terminal UI are not offered.
+            # Commands that only work in the terminal UI, and internal ones ("__name"), are not offered.
             terminal = message.data.get("terminal_slash_commands") or []
-            commands = [c for c in message.data.get("slash_commands") or [] if c not in terminal]
+            commands = [c for c in message.data.get("slash_commands") or [] if c not in terminal and not str(c).startswith("__")]
             events = [{"type": "ready", "session_id": message.data.get("session_id"), "slash_commands": commands}]
             mode = message.data.get("permissionMode")
             if isinstance(mode, str) and mode in ALLOWED_MODES:

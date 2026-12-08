@@ -122,7 +122,7 @@ def test_init_becomes_ready_event():
 
 
 def test_ready_leaves_out_terminal_commands():
-    m = SystemMessage(subtype="init", data={"session_id": "s1", "slash_commands": ["review", "clear", "my-skill"],
+    m = SystemMessage(subtype="init", data={"session_id": "s1", "slash_commands": ["review", "clear", "my-skill", "__internal"],
                                             "terminal_slash_commands": ["clear"]})
     assert to_events(m)[0]["slash_commands"] == ["review", "my-skill"]
 

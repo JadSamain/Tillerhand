@@ -635,7 +635,7 @@ def test_start_with_model_and_effort(tmp_path, fake):
     assert fake.options.model == "haiku" and fake.options.effort == "low"
 
 
-@pytest.mark.parametrize("info", [{"commands": [{"name": "review"}, {"name": 3}, "junk"]}, {"commands": "junk"}, None])
+@pytest.mark.parametrize("info", [{"commands": [{"name": "review"}, {"name": 3}, "junk", {"name": "__remote-workflow"}]}, {"commands": "junk"}, None])
 def test_started_lists_commands_before_any_message(tmp_path, fake, info):
     fake.server_info = info
     with client.websocket_connect(WS) as ws:
