@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { checkTotal, readAttachment } from './attachments.js'
+import { completeCommand, matchCommands } from './commands.js'
 
-export default function Composer({ onSend, onStop, busy, disabled }) {
+export default function Composer({ onSend, onStop, busy, disabled, commands = [] }) {
   const [input, setInput] = useState('')
   const [files, setFiles] = useState([])
   const [error, setError] = useState(null)
   const picker = useRef(null)
+  const [highlight, setHighlight] = useState(0)
+  const [menuClosed, setMenuClosed] = useState(false) // Escape closes the / menu until the input changes
+  const matches = busy || menuClosed ? [] : matchCommands(commands, input)
+  const menuOpen = matches.length > 0
+  const active = Math.min(highlight, matches.length - 1)
 
   // Escape stops a running reply wherever the focus is.
   useEffect(() => {
@@ -24,6 +30,30 @@ export default function Composer({ onSend, onStop, busy, disabled }) {
       else setFiles(next)
     } catch (e) {
       setError(e.message)
+    }
+  }
+
+  function edit(text) {
+    setInput(text)
+    setHighlight(0)
+    setMenuClosed(false)
+    setError(null)
+  }
+
+  // With the / menu open, Enter and Tab complete the highlighted command: a half-typed /re is never sent.
+  function onKeyDown(e) {
+    if (e.nativeEvent.isComposing) return
+    if (menuOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault()
+      setHighlight((active + (e.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length)
+    } else if (menuOpen && ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab')) {
+      e.preventDefault()
+      edit(completeCommand(matches[active]))
+    } else if (menuOpen && e.key === 'Escape') {
+      e.preventDefault()
+      setMenuClosed(true)
+    } else if (e.key === 'Enter' && !e.shiftKey) {
+      send(e)
     }
   }
 
@@ -58,21 +88,33 @@ export default function Composer({ onSend, onStop, busy, disabled }) {
           ))}
         </ul>
       )}
+      {menuOpen && (
+        <ul id="commands" className="commands" role="listbox" aria-label="Commands">
+          {matches.map((name, i) => (
+            // mousedown would take the focus from the textarea
+            <li key={name} id={`command-${i}`} role="option" aria-selected={i === active}
+              onMouseDown={(e) => e.preventDefault()} onClick={() => edit(completeCommand(name))}>/{name}</li>
+          ))}
+        </ul>
+      )}
       <textarea
         aria-label="Message"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded={menuOpen}
+        aria-controls={menuOpen ? 'commands' : undefined}
+        aria-activedescendant={menuOpen ? `command-${active}` : undefined}
         placeholder="Ask Claude Code… (Enter to send, Escape to stop)"
         rows={3}
         value={input}
-        onChange={(e) => { setInput(e.target.value); setError(null) }}
+        onChange={(e) => edit(e.target.value)}
         onPaste={(e) => {
           // Only pasted files become attachments; pasted text is left to the textarea.
           if (!e.clipboardData.files.length) return
           e.preventDefault()
           attach(e.clipboardData.files)
         }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) send(e)
-        }}
+        onKeyDown={onKeyDown}
       />
       <input ref={picker} type="file" multiple hidden onChange={(e) => { attach(e.target.files); e.target.value = '' }} />
       <button type="button" onClick={() => picker.current.click()}>Attach</button>

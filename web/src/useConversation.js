@@ -11,6 +11,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
   const [messages, setMessages] = useState([])
   const [notices, setNotices] = useState([])
   const [info, setInfo] = useState(null)
+  const [commands, setCommands] = useState([])
   const [mode, setModeState] = useState(null)
   const [attempt, setAttempt] = useState(0)
   const [untrusted, setUntrusted] = useState(null)
@@ -26,6 +27,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
     setMessages([])
     setNotices([])
     setInfo(null)
+    setCommands([])
     setModeState(null)
     setUntrusted(null)
     setStatus('connecting')
@@ -50,6 +52,8 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
           setInfo(event)
           setModeState(event.permission_mode)
           setStatus('idle')
+        } else if (event.type === 'ready') {
+          setCommands(event.slash_commands ?? [])
         } else if (event.type === 'mode_changed') {
           setModeState(event.permission_mode)
         } else if (event.type === 'untrusted') {
@@ -132,7 +136,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
   }
 
   return {
-    status, messages, notices, info, untrusted, send, stop, mode, answer, setMode,
+    status, messages, notices, info, commands, untrusted, send, stop, mode, answer, setMode,
     restart: () => setAttempt((a) => a + 1),
     trustAndOpen: () => setTrustedCwd(cwd),
   }

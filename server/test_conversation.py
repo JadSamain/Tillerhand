@@ -121,6 +121,12 @@ def test_init_becomes_ready_event():
     assert to_events(m) == [{"type": "ready", "session_id": "s1", "slash_commands": ["review"]}]
 
 
+def test_ready_leaves_out_terminal_commands():
+    m = SystemMessage(subtype="init", data={"session_id": "s1", "slash_commands": ["review", "clear", "my-skill"],
+                                            "terminal_slash_commands": ["clear"]})
+    assert to_events(m)[0]["slash_commands"] == ["review", "my-skill"]
+
+
 def test_init_reports_an_allowed_permission_mode():
     m = SystemMessage(subtype="init", data={"session_id": "s1", "permissionMode": "plan"})
     assert to_events(m)[1] == {"type": "mode_changed", "permission_mode": "plan"}

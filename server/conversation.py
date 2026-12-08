@@ -195,8 +195,10 @@ def to_events(message) -> list[dict]:
             return [{"type": "text", "text": delta["text"]}]
     elif isinstance(message, SystemMessage):
         if message.subtype == "init":
-            events = [{"type": "ready", "session_id": message.data.get("session_id"),
-                       "slash_commands": message.data.get("slash_commands", [])}]
+            # Commands that only work in the terminal UI are not offered.
+            terminal = message.data.get("terminal_slash_commands") or []
+            commands = [c for c in message.data.get("slash_commands") or [] if c not in terminal]
+            events = [{"type": "ready", "session_id": message.data.get("session_id"), "slash_commands": commands}]
             mode = message.data.get("permissionMode")
             if isinstance(mode, str) and mode in ALLOWED_MODES:
                 events.append({"type": "mode_changed", "permission_mode": mode})
