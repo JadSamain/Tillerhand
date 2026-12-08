@@ -6,6 +6,10 @@ export function addUserMessage(messages, text, names = []) {
   return [...messages, { role: 'You', parts }, { role: 'Claude', parts: [] }]
 }
 
+// The newest permission request still waiting for the user's answer, or null.
+export const newestPendingPermission = (messages) =>
+  messages.flatMap((m) => m.parts).findLast((p) => p.kind === 'permission' && p.state === 'pending')?.id ?? null
+
 // refused_message: the server refused the message just sent, so no reply started.
 export const isTurnOver = (event) =>
   event.type === 'result' || (event.type === 'error' && Boolean(event.ends_turn || event.refused_message))

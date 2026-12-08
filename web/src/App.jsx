@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import ChangedFiles from './ChangedFiles.jsx'
 import { changedFiles } from './changedFiles.js'
+import { newestPendingPermission } from './events.js'
 import Composer from './Composer.jsx'
 import History from './History.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
@@ -23,6 +24,11 @@ export default function App() {
   const locked = messages.length > 0
   const lockedTitle = locked ? 'Start a new chat to change' : undefined
   const files = changedFiles(messages)
+  // A new request needs its answer in the thread: Claude waits, and denies it after 10 minutes.
+  const pendingPermission = newestPendingPermission(messages)
+  useEffect(() => {
+    if (pendingPermission) setPanel(null)
+  }, [pendingPermission])
   const toggle = (name) => setPanel((p) => (p === name ? null : name))
 
   function choice(key, set) {
@@ -141,15 +147,14 @@ export default function App() {
       ) : panel === 'files' && files.length > 0 ? (
         <ChangedFiles files={files} cwd={info?.cwd ?? cwd} git={Boolean(info?.git)} />
       ) : (
-        <>
-          <Thread messages={messages} busy={status === 'busy'} onAnswer={answer} />
-          {failedToOpen ? (
-            <p><button type="button" onClick={() => choose(null)}>Back to folders</button></p>
-          ) : (
-            <Composer onSend={send} onStop={stop} busy={status === 'busy'} disabled={status !== 'idle'}
-              commands={commands} restore={refused} />
-          )}
-        </>
+        <Thread messages={messages} busy={status === 'busy'} onAnswer={answer} />
+      )}
+      {/* Below any panel, so a draft and its attachments survive opening one. */}
+      {failedToOpen ? (
+        <p><button type="button" onClick={() => choose(null)}>Back to folders</button></p>
+      ) : (
+        <Composer onSend={(text, attachments) => { setPanel(null); send(text, attachments) }} onStop={stop}
+          busy={status === 'busy'} disabled={status !== 'idle'} commands={commands} restore={refused} />
       )}
     </main>
   )

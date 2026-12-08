@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addUserMessage, answerPermission, applyEvent, isTurnOver } from './events.js'
+import { addUserMessage, answerPermission, applyEvent, isTurnOver, newestPendingPermission } from './events.js'
 
 const apply = (messages, ...events) => events.reduce(applyEvent, messages)
 const start = () => addUserMessage([], 'hi')
@@ -197,4 +197,11 @@ test('a refused message ends the turn, with the error on that exchange', () => {
   assert.equal(isTurnOver(refused), true)
   assert.equal(apply(start(), refused).at(-1).error, refused.message)
   assert.equal(isTurnOver({ type: 'error', message: 'a reply is already running', ends_turn: false }), false)
+})
+
+test('newestPendingPermission: the id of the last request still waiting for an answer', () => {
+  assert.equal(newestPendingPermission(start()), null)
+  const two = apply(start(), request('p1'), request('p2'))
+  assert.equal(newestPendingPermission(two), 'p2')
+  assert.equal(newestPendingPermission(apply(two, closed('p2', 'answered'))), 'p1')
 })
