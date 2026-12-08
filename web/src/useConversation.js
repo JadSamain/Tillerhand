@@ -12,6 +12,9 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
   const [notices, setNotices] = useState([])
   const [info, setInfo] = useState(null)
   const [commands, setCommands] = useState([])
+  // The message the server refused, given back to the composer to fix.
+  const [refused, setRefused] = useState(null)
+  const sent = useRef(null)
   const [mode, setModeState] = useState(null)
   const [attempt, setAttempt] = useState(0)
   const [untrusted, setUntrusted] = useState(null)
@@ -28,6 +31,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
     setNotices([])
     setInfo(null)
     setCommands([])
+    setRefused(null)
     setModeState(null)
     setUntrusted(null)
     setStatus('connecting')
@@ -74,6 +78,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
           setStatus((s) => (s === 'busy' ? 'idle' : s))
         } else {
           setMessages((list) => applyEvent(list, event))
+          if (event.type === 'error' && event.refused_message) setRefused(sent.current)
           // A refused request ("a reply is already running") leaves the running reply, and its Stop button, in place.
           if (isTurnOver(event)) setStatus((s) => (s === 'busy' ? 'idle' : s))
         }
@@ -112,6 +117,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
   // attachments: from readAttachment in attachments.js.
   function send(text, attachments = []) {
     if (status !== 'idle') return
+    sent.current = { text, attachments }
     socket.current.send(JSON.stringify({ type: 'message', text, ...(attachments.length && { attachments }) }))
     setMessages((list) => addUserMessage(list, text, attachments.map((a) => a.name)))
     setStatus('busy')
@@ -137,7 +143,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
   }
 
   return {
-    status, messages, notices, info, commands, untrusted, send, stop, mode, answer, setMode,
+    status, messages, notices, info, commands, refused, untrusted, send, stop, mode, answer, setMode,
     restart: () => setAttempt((a) => a + 1),
     trustAndOpen: () => setTrustedCwd(cwd),
   }

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { checkTotal, readAttachment } from './attachments.js'
 import { completeCommand, matchCommands } from './commands.js'
 
-export default function Composer({ onSend, onStop, busy, disabled, commands = [] }) {
+// restore: a message the server refused, put back to be fixed.
+export default function Composer({ onSend, onStop, busy, disabled, commands = [], restore }) {
   const [input, setInput] = useState('')
   const [files, setFiles] = useState([])
   const [error, setError] = useState(null)
@@ -12,6 +13,12 @@ export default function Composer({ onSend, onStop, busy, disabled, commands = []
   const matches = busy || menuClosed ? [] : matchCommands(commands, input)
   const menuOpen = matches.length > 0
   const active = Math.min(highlight, matches.length - 1)
+
+  useEffect(() => {
+    if (!restore) return
+    setInput(restore.text)
+    setFiles(restore.attachments)
+  }, [restore])
 
   // Escape stops a running reply wherever the focus is.
   useEffect(() => {

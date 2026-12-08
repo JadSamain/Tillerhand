@@ -17,7 +17,7 @@ export default function App() {
   const [panel, setPanel] = useState(null) // 'history' or 'files', shown in place of the thread
   const [model, setModel] = useState(() => localStorage.getItem(STORED_MODEL) ?? '')
   const [effort, setEffort] = useState(() => localStorage.getItem(STORED_EFFORT) ?? '')
-  const { status, messages, notices, info, commands, untrusted, send, stop, mode, answer, setMode, restart, trustAndOpen } =
+  const { status, messages, notices, info, commands, refused, untrusted, send, stop, mode, answer, setMode, restart, trustAndOpen } =
     useConversation(cwd, resumeId, { model, effort })
   // Fixed once the conversation has a message: the selectors then show what it was started with.
   const locked = messages.length > 0
@@ -147,7 +147,7 @@ export default function App() {
             <p><button type="button" onClick={() => choose(null)}>Back to folders</button></p>
           ) : (
             <Composer onSend={send} onStop={stop} busy={status === 'busy'} disabled={status !== 'idle'}
-              commands={commands} />
+              commands={commands} restore={refused} />
           )}
         </>
       )}

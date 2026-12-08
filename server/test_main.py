@@ -770,7 +770,8 @@ def test_bad_attachment_keeps_conversation_alive(tmp_path, fake):
         ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
         ws.send_json({"type": "message", "text": "look", "attachments": [{**IMAGE, "media_type": "image/svg+xml"}]})
         error = ws.receive_json()
-        assert error["type"] == "error" and error["ends_turn"] is False
+        # refused_message: no reply started, the browser takes the message back
+        assert error["type"] == "error" and error["ends_turn"] is False and error["refused_message"] is True
         ws.send_json({"type": "message", "text": "hi"})
         assert [ws.receive_json()["type"] for _ in range(3)] == ["ready", "text", "result"]
     assert fake.queries == ["hi"]
@@ -781,5 +782,6 @@ def test_empty_text_needs_attachments(tmp_path, fake):
         ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
         for message in [{"text": ""}, {"text": "", "attachments": []}, {"text": "x" * 100_001, "attachments": [IMAGE]}]:
             ws.send_json({"type": "message", **message})
-            assert ws.receive_json()["message"] == "text must be 1 to 100000 characters"
+            assert ws.receive_json() == {"type": "error", "message": "text must be 1 to 100000 characters", "ends_turn": False,
+                                         "refused_message": True}
     assert fake.queries == []

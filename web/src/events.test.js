@@ -191,3 +191,10 @@ test('an edit tool keeps its path and edit', () => {
   const m = apply(start(), { type: 'tool', id: 't1', name: 'Edit', summary: '/a.py', file_path: '/a.py', edit })
   assert.deepEqual([m.at(-1).parts[0].file_path, m.at(-1).parts[0].edit], ['/a.py', edit])
 })
+
+test('a refused message ends the turn, with the error on that exchange', () => {
+  const refused = { type: 'error', message: 'a.png: not a PNG, JPEG, GIF or WebP image', ends_turn: false, refused_message: true }
+  assert.equal(isTurnOver(refused), true)
+  assert.equal(apply(start(), refused).at(-1).error, refused.message)
+  assert.equal(isTurnOver({ type: 'error', message: 'a reply is already running', ends_turn: false }), false)
+})

@@ -324,19 +324,20 @@ async def conversation(ws: WebSocket):
             if message.get("type") != "message":
                 await send_error(ws, f"unknown message type: {message.get('type')}")
                 continue
+            if running:
+                await send_error(ws, "a reply is already running")
+                continue
             text, attachments = message.get("text"), message.get("attachments")
             # With attachments the text may be empty.
             if not isinstance(text, str) or not (0 if attachments else 1) <= len(text) <= 100_000:
-                await send_error(ws, "text must be 1 to 100000 characters")
-                continue
-            if running:
-                await send_error(ws, "a reply is already running")
+                # refused_message: no reply started (none is running); the browser takes the message back.
+                await send_error(ws, "text must be 1 to 100000 characters", refused_message=True)
                 continue
             # Built (and so checked) before the turn starts: a refused attachment starts nothing.
             try:
                 prompt = build_user_message(text, attachments) if attachments else text
             except ValueError as exc:
-                await send_error(ws, str(exc))
+                await send_error(ws, str(exc), refused_message=True)
                 continue
             state["turn"] = new_turn()
             # In its own task, so the browser is still read while Claude Code takes the message.

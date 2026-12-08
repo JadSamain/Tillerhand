@@ -6,7 +6,9 @@ export function addUserMessage(messages, text, names = []) {
   return [...messages, { role: 'You', parts }, { role: 'Claude', parts: [] }]
 }
 
-export const isTurnOver = (event) => event.type === 'result' || (event.type === 'error' && Boolean(event.ends_turn))
+// refused_message: the server refused the message just sent, so no reply started.
+export const isTurnOver = (event) =>
+  event.type === 'result' || (event.type === 'error' && Boolean(event.ends_turn || event.refused_message))
 
 // Tools still running when the turn ends will never get a result; requests still open will never be answered.
 const closeTools = (parts, status) => parts.map((p) =>
