@@ -16,8 +16,8 @@ from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.websockets import WebSocketState
 
-from conversation import (ALLOWED_MODES, EFFORTS, MODELS, build_options, build_user_message, git_diff, global_config_path,
-                          history_parts, is_git_repo, is_trusted, resolve_start_mode, to_events, user_config_dir)
+from conversation import (ALLOWED_MODES, EFFORTS, MODELS, build_options, build_user_message, command_names, git_diff,
+                          global_config_path, history_parts, is_git_repo, is_trusted, resolve_start_mode, to_events, user_config_dir)
 from permissions import PermissionBroker
 
 CLAUDE_PATH: str | None = None
@@ -273,7 +273,8 @@ async def conversation(ws: WebSocket):
         except Exception as exc:
             return await refuse(ws, str(exc) or type(exc).__name__, 1011)
         await send(ws, {"type": "started", "cwd": str(cwd), "permission_mode": mode, "ignored_setting": ignored,
-                        "model": model, "effort": effort, "git": await asyncio.to_thread(is_git_repo, cwd)})
+                        "model": model, "effort": effort, "git": await asyncio.to_thread(is_git_repo, cwd),
+                        "slash_commands": command_names(await client.get_server_info())})
         state = {"turn": None}  # the reply running now, if any: from the user's message or started by Claude Code
         tasks.add(asyncio.create_task(read_replies(ws, client, state)))
 

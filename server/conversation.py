@@ -187,6 +187,14 @@ def tool_event(block: ToolUseBlock) -> dict:
             **edit_fields(block.name, block.input)}
 
 
+def command_names(server_info) -> list[str]:
+    """The / commands Claude Code reports when it connects: the init message only comes with the first reply."""
+    commands = server_info.get("commands") if isinstance(server_info, dict) else None
+    if not isinstance(commands, list):
+        return []
+    return [c["name"] for c in commands if isinstance(c, dict) and isinstance(c.get("name"), str)]
+
+
 def to_events(message) -> list[dict]:
     if isinstance(message, StreamEvent):
         event = message.event

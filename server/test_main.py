@@ -48,6 +48,7 @@ class FakeClient:
         self.unprompted = []  # what Claude Code sends on its own after a turn, as when a background command ends
         self.exits = False  # Claude Code exits after the first turn
         self.sent = asyncio.Queue()
+        self.server_info = {"commands": [{"name": "review", "description": "Review the code"}]}
 
     async def connect(self):
         for line in self.connect_stderr:
@@ -104,6 +105,9 @@ class FakeClient:
         if self.interrupts >= self.release_after:
             self.released = self.released or asyncio.Event()
             self.released.set()
+
+    async def get_server_info(self):
+        return self.server_info
 
     async def disconnect(self):
         self.disconnected = True
@@ -167,7 +171,7 @@ def test_full_turn_streams_events(tmp_path, fake):
     with client.websocket_connect(WS) as ws:
         ws.send_json({"type": "start", "cwd": str(tmp_path)})
         assert ws.receive_json() == {"type": "started", "cwd": str(tmp_path.resolve()), "permission_mode": "default", "ignored_setting": None,
-                                     "model": None, "effort": None, "git": False}
+                                     "model": None, "effort": None, "git": False, "slash_commands": ["review"]}
         ws.send_json({"type": "message", "text": "--help"})
         assert [ws.receive_json()["type"] for _ in range(3)] == ["ready", "text", "result"]
     assert fake.queries == ["--help"] and fake.disconnected
@@ -629,6 +633,14 @@ def test_start_with_model_and_effort(tmp_path, fake):
         started = ws.receive_json()
     assert started["model"] == "haiku" and started["effort"] == "low"
     assert fake.options.model == "haiku" and fake.options.effort == "low"
+
+
+@pytest.mark.parametrize("info", [{"commands": [{"name": "review"}, {"name": 3}, "junk"]}, {"commands": "junk"}, None])
+def test_started_lists_commands_before_any_message(tmp_path, fake, info):
+    fake.server_info = info
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)})
+        assert ws.receive_json()["slash_commands"] == (["review"] if info and info["commands"] != "junk" else [])
 
 
 @pytest.mark.parametrize("extra", [{"model": "opus --dangerously-skip-permissions"}, {"model": 3}, {"effort": "extreme"}])

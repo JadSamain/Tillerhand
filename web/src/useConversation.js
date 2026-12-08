@@ -50,6 +50,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
         if (event.type === 'started') {
           started = true
           setInfo(event)
+          setCommands(event.slash_commands ?? []) // ready's list replaces it with the first reply
           setModeState(event.permission_mode)
           setStatus('idle')
         } else if (event.type === 'ready') {
