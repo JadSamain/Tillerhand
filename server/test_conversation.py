@@ -263,3 +263,26 @@ def test_build_options_passes_model_and_effort():
     assert o.model == "sonnet" and o.effort == "high"
     o = build_options(cwd="/tmp", claude_path="/usr/bin/claude", permission_mode="default", resume=None)
     assert o.model is None and o.effort is None
+
+
+def test_edit_tool_event_has_path_and_edit():
+    edit = {"file_path": "/a/b.py", "old_string": "x", "new_string": "y"}
+    m = AssistantMessage(content=[ToolUseBlock(id="t1", name="Edit", input=edit),
+                                  ToolUseBlock(id="t2", name="Bash", input={"command": "ls"})], model="m")
+    tool, bash = to_events(m)
+    assert tool["file_path"] == "/a/b.py" and tool["edit"] == edit
+    assert "file_path" not in bash and "edit" not in bash
+
+
+def test_notebook_edit_uses_notebook_path_and_odd_paths_are_skipped():
+    m = AssistantMessage(content=[ToolUseBlock(id="t1", name="NotebookEdit", input={"notebook_path": "/n.ipynb", "new_source": "x"}),
+                                  ToolUseBlock(id="t2", name="Write", input={"file_path": 3, "content": "x"})], model="m")
+    notebook, write = to_events(m)
+    assert notebook["file_path"] == "/n.ipynb" and "file_path" not in write
+
+
+def test_history_keeps_edits_for_the_files_view():
+    edit = {"file_path": "/a/b.py", "old_string": "x", "new_string": "y"}
+    messages = [session_message("assistant", [{"type": "tool_use", "id": "t1", "name": "Edit", "input": edit}])]
+    part = history_parts(messages)[0]["parts"][0]
+    assert part["file_path"] == "/a/b.py" and part["edit"] == edit

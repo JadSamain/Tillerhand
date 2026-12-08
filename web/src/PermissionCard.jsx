@@ -26,7 +26,7 @@ function Flags({ tool, input }) {
 
 // What will happen, by tool: the command, the edit as -/+ lines, the file to write. Everything else about
 // the call is in Flags and "Other parameters", so nothing that changes what runs is hidden.
-function ToolBody({ tool, input }) {
+export function ToolBody({ tool, input }) {
   if (tool === 'Bash') {
     return (
       <>

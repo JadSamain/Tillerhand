@@ -45,8 +45,8 @@ button { font: inherit; padding: 0.4rem 1rem; white-space: nowrap; }
 .permission p { margin: 0.25rem 0; }
 .permission pre { margin: 0.5rem 0; padding: 0.5rem; max-height: 20rem; overflow: auto; background: #8881; border-radius: 0.25rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; }
 .permission code { overflow-wrap: anywhere; }
-.permission .del { color: #d33; }
-.permission .add { color: #2a2; }
+.permission .del, .files .del { color: #d33; }
+.permission .add, .files .add { color: #2a2; }
 .permission fieldset { margin: 0.5rem 0; border: 1px solid #8884; border-radius: 0.25rem; }
 .permission fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .permission label { display: block; margin: 0.25rem 0; }
@@ -59,3 +59,6 @@ button { font: inherit; padding: 0.4rem 1rem; white-space: nowrap; }
 .permission .danger { padding: 0.4rem 0.6rem; border-radius: 0.25rem; background: #d332; color: inherit; font-weight: bold; }
 .permission:focus { outline: 2px solid #e9a620; }
 .usage { font-size: 0.8rem; opacity: 0.6; }
+.files ul { list-style: none; padding: 0; margin: 1rem 0 0; }
+.files li > button { width: 100%; text-align: left; margin-bottom: 0.25rem; overflow-wrap: anywhere; }
+.files pre { margin: 0.5rem 0; padding: 0.5rem; max-height: 30rem; overflow: auto; background: #8881; border-radius: 0.25rem; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.85rem; }

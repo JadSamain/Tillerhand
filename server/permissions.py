@@ -2,37 +2,20 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Any
 from uuid import uuid4
 
 import anyio
 
 from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny, ToolPermissionContext
 
-from conversation import summarize_tool
+from conversation import display_input, summarize_tool
 
 PERMISSION_TIMEOUT: float = 600
-MAX_DISPLAY = 50_000
 MAX_NOTE = 2000
 KINDS = {"AskUserQuestion": "question", "ExitPlanMode": "plan"}
 # Modes a plan approval may switch to (never plan again, never bypassPermissions).
 PLAN_MODES = ("default", "acceptEdits")
 NOT_PENDING = "this request is no longer pending"
-
-
-def display_input(value, path: str = "", cut: list | None = None) -> tuple[Any, list[str]]:
-    """A copy for the browser, and the dotted paths of the strings cut: a 5 MB Write must not be sent whole."""
-    cut = [] if cut is None else cut
-    if isinstance(value, str):
-        if len(value) <= MAX_DISPLAY:
-            return value, cut
-        cut.append(path)
-        return value[:MAX_DISPLAY] + "\n… (truncated)", cut
-    if isinstance(value, dict):
-        return {k: display_input(v, f"{path}.{k}" if path else str(k), cut)[0] for k, v in value.items()}, cut
-    if isinstance(value, list):
-        return [display_input(v, f"{path}.{i}" if path else str(i), cut)[0] for i, v in enumerate(value)], cut
-    return value, cut
 
 
 def valid_answers(answers, tool_input: dict) -> bool:

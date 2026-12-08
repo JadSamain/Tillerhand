@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import ChangedFiles from './ChangedFiles.jsx'
+import { changedFiles } from './changedFiles.js'
 import Composer from './Composer.jsx'
 import History from './History.jsx'
 import ProjectPicker from './ProjectPicker.jsx'
@@ -12,7 +14,7 @@ const STORED_EFFORT = 'tillerhand.effort'
 export default function App() {
   const [cwd, setCwd] = useState(() => localStorage.getItem(STORED_CWD))
   const [resumeId, setResumeId] = useState(null)
-  const [showHistory, setShowHistory] = useState(false)
+  const [panel, setPanel] = useState(null) // 'history' or 'files', shown in place of the thread
   const [model, setModel] = useState(() => localStorage.getItem(STORED_MODEL) ?? '')
   const [effort, setEffort] = useState(() => localStorage.getItem(STORED_EFFORT) ?? '')
   const { status, messages, notices, info, untrusted, send, stop, mode, answer, setMode, restart, trustAndOpen } =
@@ -20,6 +22,8 @@ export default function App() {
   // Fixed once the conversation has a message: the selectors then show what it was started with.
   const locked = messages.length > 0
   const lockedTitle = locked ? 'Start a new chat to change' : undefined
+  const files = changedFiles(messages)
+  const toggle = (name) => setPanel((p) => (p === name ? null : name))
 
   function choice(key, set) {
     return (e) => {
@@ -36,18 +40,18 @@ export default function App() {
   function choose(path) {
     if (!path) localStorage.removeItem(STORED_CWD)
     setResumeId(null)
-    setShowHistory(false)
+    setPanel(null)
     setCwd(path)
   }
 
   function newChat() {
     setResumeId(null)
-    setShowHistory(false)
+    setPanel(null)
     restart()
   }
 
   function resume(id) {
-    setShowHistory(false)
+    setPanel(null)
     setResumeId(id)
     if (id === resumeId) restart()
   }
@@ -115,8 +119,11 @@ export default function App() {
             <option value="max">Max</option>
           </select>
         </label>
-        <button type="button" aria-pressed={showHistory} disabled={status === 'busy'} title={status === 'busy' ? 'Stop the reply first' : undefined}
-          onClick={() => setShowHistory((v) => !v)}>History</button>
+        {files.length > 0 && (
+          <button type="button" aria-pressed={panel === 'files'} onClick={() => toggle('files')}>Files changed ({files.length})</button>
+        )}
+        <button type="button" aria-pressed={panel === 'history'} disabled={status === 'busy'} title={status === 'busy' ? 'Stop the reply first' : undefined}
+          onClick={() => toggle('history')}>History</button>
         {!failedToOpen && <button type="button" onClick={newChat}>New chat</button>}
         <button type="button" onClick={() => choose(null)}>Change folder</button>
       </header>
@@ -129,8 +136,10 @@ export default function App() {
           <pre>{notices.join('\n')}</pre>
         </details>
       )}
-      {showHistory ? (
+      {panel === 'history' ? (
         <History cwd={info?.cwd ?? cwd} onPick={resume} />
+      ) : panel === 'files' && files.length > 0 ? (
+        <ChangedFiles files={files} cwd={info?.cwd ?? cwd} git={Boolean(info?.git)} />
       ) : (
         <>
           <Thread messages={messages} busy={status === 'busy'} onAnswer={answer} />

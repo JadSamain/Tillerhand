@@ -1,5 +1,6 @@
 import asyncio
 import json
+import subprocess
 import time
 
 import pytest
@@ -163,7 +164,7 @@ def test_full_turn_streams_events(tmp_path, fake):
     with client.websocket_connect(WS) as ws:
         ws.send_json({"type": "start", "cwd": str(tmp_path)})
         assert ws.receive_json() == {"type": "started", "cwd": str(tmp_path.resolve()), "permission_mode": "default", "ignored_setting": None,
-                                     "model": None, "effort": None}
+                                     "model": None, "effort": None, "git": False}
         ws.send_json({"type": "message", "text": "--help"})
         assert [ws.receive_json()["type"] for _ in range(3)] == ["ready", "text", "result"]
     assert fake.queries == ["--help"] and fake.disconnected
@@ -636,3 +637,68 @@ def test_start_refuses_unknown_model_or_effort(tmp_path, fake, extra):
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
     assert fake.options is None
+
+
+def git(cwd, *args):
+    subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+                   check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    git(tmp_path, "init", "-q")
+    (tmp_path / "a.txt").write_text("one\n")
+    git(tmp_path, "add", "a.txt")
+    git(tmp_path, "commit", "-qm", "first")
+    return tmp_path
+
+
+def test_diff_of_a_changed_file(repo):
+    (repo / "a.txt").write_text("two\n")
+    response = client.get("/api/diff", params={"cwd": str(repo), "path": "a.txt"})
+    assert response.status_code == 200
+    assert "-one" in response.json()["diff"] and "+two" in response.json()["diff"]
+    absolute = client.get("/api/diff", params={"cwd": str(repo), "path": str(repo / "a.txt")})
+    assert absolute.json() == response.json()
+
+
+def test_diff_of_an_unchanged_file_is_empty(repo):
+    assert client.get("/api/diff", params={"cwd": str(repo), "path": "a.txt"}).json() == {"diff": ""}
+
+
+def test_diff_of_an_untracked_file(repo):
+    (repo / "b.txt").write_text("hello\n")
+    assert "+hello" in client.get("/api/diff", params={"cwd": str(repo), "path": "b.txt"}).json()["diff"]
+
+
+def test_diff_of_an_unknown_file_is_404(repo):
+    assert client.get("/api/diff", params={"cwd": str(repo), "path": "nope.txt"}).status_code == 404
+
+
+def test_diff_refuses_paths_outside_the_folder(repo, tmp_path_factory, monkeypatch):
+    outside = tmp_path_factory.mktemp("outside") / "secret.txt"
+    outside.write_text("secret\n")
+    (repo / "link.txt").symlink_to(outside)
+
+    def no_git(*args, **kw):
+        raise AssertionError("git must not run")
+
+    monkeypatch.setattr(subprocess, "run", no_git)
+    for path in ["../outside.txt", "../../etc/passwd", str(outside), "link.txt", "a\x00b"]:
+        assert client.get("/api/diff", params={"cwd": str(repo), "path": path}).status_code == 400, path
+
+
+def test_diff_outside_git_is_400(tmp_path):
+    (tmp_path / "a.txt").write_text("one\n")
+    assert client.get("/api/diff", params={"cwd": str(tmp_path), "path": "a.txt"}).status_code == 400
+    assert client.get("/api/diff", params={"cwd": "relative", "path": "a.txt"}).status_code == 400
+
+
+def test_started_says_git(tmp_path_factory, fake):
+    plain = tmp_path_factory.mktemp("plain")
+    repo = tmp_path_factory.mktemp("repo")
+    git(repo, "init", "-q")
+    for folder, expected in [(repo, True), (plain, False)]:
+        with client.websocket_connect(WS) as ws:
+            ws.send_json({"type": "start", "cwd": str(folder)})
+            assert ws.receive_json()["git"] is expected

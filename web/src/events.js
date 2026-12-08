@@ -56,7 +56,10 @@ export function applyEvent(messages, event) {
     case 'tool':
       return updateReply(messages, (reply) => ({
         ...reply,
-        parts: [...reply.parts, { kind: 'tool', id: event.id, name: event.name, summary: event.summary, status: 'running', output: '' }],
+        parts: [...reply.parts, {
+          kind: 'tool', id: event.id, name: event.name, summary: event.summary, status: 'running', output: '',
+          ...(event.file_path && { file_path: event.file_path, edit: event.edit }),
+        }],
       }))
     case 'tool_result':
       return updateReply(messages, (reply) => ({

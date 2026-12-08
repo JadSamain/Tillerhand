@@ -180,3 +180,9 @@ test('a result keeps its usage and cost on the reply', () => {
   const m = apply(start(), { type: 'result', denied: [], usage, cost_usd: 0.002 })
   assert.deepEqual([m.at(-1).usage, m.at(-1).cost], [usage, 0.002])
 })
+
+test('an edit tool keeps its path and edit', () => {
+  const edit = { file_path: '/a.py', old_string: 'x', new_string: 'y' }
+  const m = apply(start(), { type: 'tool', id: 't1', name: 'Edit', summary: '/a.py', file_path: '/a.py', edit })
+  assert.deepEqual([m.at(-1).parts[0].file_path, m.at(-1).parts[0].edit], ['/a.py', edit])
+})

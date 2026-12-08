@@ -1,6 +1,7 @@
 import asyncio
 import json
 import shutil
+import subprocess
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,8 +16,8 @@ from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.websockets import WebSocketState
 
-from conversation import (ALLOWED_MODES, EFFORTS, MODELS, build_options, global_config_path, history_parts, is_trusted, resolve_start_mode, to_events,
-                          user_config_dir)
+from conversation import (ALLOWED_MODES, EFFORTS, MODELS, build_options, git_diff, global_config_path, history_parts, is_git_repo,
+                          is_trusted, resolve_start_mode, to_events, user_config_dir)
 from permissions import PermissionBroker
 
 CLAUDE_PATH: str | None = None
@@ -94,6 +95,26 @@ def session(session_id: str, cwd: str | None = None):
     if not messages:
         raise HTTPException(404, "no such conversation in this folder")
     return history_parts(messages)
+
+
+@app.get("/api/diff")
+def diff(cwd: str | None = None, path: str | None = None):
+    root = require_folder(cwd)
+    try:
+        target = (root / (path or "")).resolve()  # an absolute path replaces root; symlinks are followed
+    except (OSError, ValueError):
+        target = None
+    # Checked before git runs: nothing outside the folder is ever read.
+    if not path or target is None or not target.is_relative_to(root):
+        raise HTTPException(400, "path must be inside the folder")
+    if not is_git_repo(root):
+        raise HTTPException(400, "not a git repository")
+    try:
+        return {"diff": git_diff(root, target)}
+    except FileNotFoundError:
+        raise HTTPException(404, "no such file") from None
+    except subprocess.SubprocessError:
+        raise HTTPException(500, "git failed") from None
 
 
 async def receive_json(ws: WebSocket) -> dict | None:
@@ -248,7 +269,7 @@ async def conversation(ws: WebSocket):
         except Exception as exc:
             return await refuse(ws, str(exc) or type(exc).__name__, 1011)
         await send(ws, {"type": "started", "cwd": str(cwd), "permission_mode": mode, "ignored_setting": ignored,
-                        "model": model, "effort": effort})
+                        "model": model, "effort": effort, "git": await asyncio.to_thread(is_git_repo, cwd)})
         state = {"turn": None}  # the reply running now, if any: from the user's message or started by Claude Code
         tasks.add(asyncio.create_task(read_replies(ws, client, state)))
 

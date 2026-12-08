@@ -2,10 +2,12 @@
 
 import json
 import os
+import subprocess
 import sys
 import warnings
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from claude_agent_sdk import (AssistantMessage, CanUseToolShadowedWarning, ClaudeAgentOptions, ResultMessage, StreamEvent,
                               SystemMessage, ToolResultBlock, ToolUseBlock, UserMessage)
@@ -75,6 +77,9 @@ SUMMARY_FIELDS = {
     "Task": "description", "Agent": "description",
 }
 MAX_OUTPUT = 2000
+MAX_DISPLAY = 50_000
+# Tools that change a file: their events carry the path and the edit, for the files-changed view.
+EDIT_TOOLS = ("Edit", "MultiEdit", "Write", "NotebookEdit")
 
 
 def summarize_tool(name: str, input: dict) -> str:
@@ -91,6 +96,21 @@ def tool_output(content) -> str:
     if not isinstance(content, str):
         return ""
     return content if len(content) <= MAX_OUTPUT else content[:MAX_OUTPUT] + "\n… (truncated)"
+
+
+def display_input(value, path: str = "", cut: list | None = None) -> tuple[Any, list[str]]:
+    """A copy for the browser, and the dotted paths of the strings cut: a 5 MB Write must not be sent whole."""
+    cut = [] if cut is None else cut
+    if isinstance(value, str):
+        if len(value) <= MAX_DISPLAY:
+            return value, cut
+        cut.append(path)
+        return value[:MAX_DISPLAY] + "\n… (truncated)", cut
+    if isinstance(value, dict):
+        return {k: display_input(v, f"{path}.{k}" if path else str(k), cut)[0] for k, v in value.items()}, cut
+    if isinstance(value, list):
+        return [display_input(v, f"{path}.{i}" if path else str(i), cut)[0] for i, v in enumerate(value)], cut
+    return value, cut
 
 
 def build_options(*, cwd: str, claude_path: str, permission_mode: str, resume: str | None,
@@ -111,6 +131,17 @@ def build_options(*, cwd: str, claude_path: str, permission_mode: str, resume: s
     )
 
 
+def edit_fields(name: str, input: dict) -> dict:
+    """For a tool that changes a file: its path and a display copy of the edit, for the files-changed view."""
+    path = input.get(SUMMARY_FIELDS[name]) if name in EDIT_TOOLS else None
+    return {"file_path": path, "edit": display_input(input)[0]} if isinstance(path, str) else {}
+
+
+def tool_event(block: ToolUseBlock) -> dict:
+    return {"type": "tool", "id": block.id, "name": block.name, "summary": summarize_tool(block.name, block.input),
+            **edit_fields(block.name, block.input)}
+
+
 def to_events(message) -> list[dict]:
     if isinstance(message, StreamEvent):
         event = message.event
@@ -127,8 +158,7 @@ def to_events(message) -> list[dict]:
             return events
     elif isinstance(message, AssistantMessage) and message.parent_tool_use_id is None:
         # Text blocks are skipped: the text already came as stream deltas. Subagents' tool calls are not shown.
-        return [{"type": "tool", "id": b.id, "name": b.name, "summary": summarize_tool(b.name, b.input)}
-                for b in message.content if isinstance(b, ToolUseBlock)]
+        return [tool_event(b) for b in message.content if isinstance(b, ToolUseBlock)]
     elif isinstance(message, UserMessage) and message.parent_tool_use_id is None and isinstance(message.content, list):
         return [{"type": "tool_result", "id": b.tool_use_id, "is_error": bool(b.is_error), "output": tool_output(b.content)}
                 for b in message.content if isinstance(b, ToolResultBlock)]
@@ -189,6 +219,38 @@ def history_parts(messages) -> list[dict]:
                 elif b.get("type") == "tool_use" and isinstance(b.get("id"), str) and isinstance(b.get("name"), str):
                     tool_input = b.get("input") if isinstance(b.get("input"), dict) else {}
                     tools[b["id"]] = {"kind": "tool", "id": b["id"], "name": b["name"],
-                                      "summary": summarize_tool(b["name"], tool_input), "status": "done", "output": ""}
+                                      "summary": summarize_tool(b["name"], tool_input), "status": "done", "output": "",
+                                      **edit_fields(b["name"], tool_input)}
                     claude_parts().append(tools[b["id"]])
     return entries
+
+
+MAX_DIFF = 500_000
+GIT_DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv")
+
+
+def run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    # A list, never a shell. No fsmonitor, external diff or textconv: a repository's config must not run programs.
+    return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(cwd), *args],
+                          capture_output=True, text=True, errors="replace", timeout=10)
+
+
+def is_git_repo(cwd: Path) -> bool:
+    try:
+        result = run_git(cwd, "rev-parse", "--is-inside-work-tree")
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0 and result.stdout.strip() == "true"
+
+
+def git_diff(cwd: Path, path: Path) -> str:
+    """The file's changes against HEAD (or the index before the first commit); all of it when untracked."""
+    if run_git(cwd, "ls-files", "--error-unmatch", "--", str(path)).returncode != 0:
+        if not path.exists():
+            raise FileNotFoundError(path)
+        # Exit code 1 only means the files differ.
+        diff = run_git(cwd, *GIT_DIFF, "--no-index", "--", "/dev/null", str(path)).stdout
+    else:
+        result = run_git(cwd, *GIT_DIFF, "HEAD", "--", str(path))
+        diff = result.stdout if result.returncode == 0 else run_git(cwd, *GIT_DIFF, "--", str(path)).stdout
+    return diff[:MAX_DIFF]
