@@ -162,7 +162,8 @@ def test_refuses_foreign_origin_on_websocket():
 def test_full_turn_streams_events(tmp_path, fake):
     with client.websocket_connect(WS) as ws:
         ws.send_json({"type": "start", "cwd": str(tmp_path)})
-        assert ws.receive_json() == {"type": "started", "cwd": str(tmp_path.resolve()), "permission_mode": "default", "ignored_setting": None}
+        assert ws.receive_json() == {"type": "started", "cwd": str(tmp_path.resolve()), "permission_mode": "default", "ignored_setting": None,
+                                     "model": None, "effort": None}
         ws.send_json({"type": "message", "text": "--help"})
         assert [ws.receive_json()["type"] for _ in range(3)] == ["ready", "text", "result"]
     assert fake.queries == ["--help"] and fake.disconnected
@@ -616,3 +617,22 @@ def test_stop_during_a_running_interrupt_still_denies_new_requests(tmp_path, fak
         ws.close()
         assert poll(lambda: fake.disconnected)
     assert fake.interrupts == 1 and all(isinstance(r, PermissionResultDeny) for r in fake.permission_results)
+
+
+def test_start_with_model_and_effort(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path), "model": "haiku", "effort": "low"})
+        started = ws.receive_json()
+    assert started["model"] == "haiku" and started["effort"] == "low"
+    assert fake.options.model == "haiku" and fake.options.effort == "low"
+
+
+@pytest.mark.parametrize("extra", [{"model": "opus --dangerously-skip-permissions"}, {"model": 3}, {"effort": "extreme"}])
+def test_start_refuses_unknown_model_or_effort(tmp_path, fake, extra):
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path), **extra})
+        error = ws.receive_json()
+        assert error["type"] == "error" and error["ends_turn"] is True
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+    assert fake.options is None

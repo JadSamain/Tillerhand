@@ -4,8 +4,9 @@ import { addUserMessage, answerPermission, applyEvent, isTurnOver } from './even
 const MAX_NOTICES = 200
 
 // One WebSocket per conversation; the UI only knows the JSON event protocol, never SDK types.
-// With resumeId, the past conversation is loaded first, then continued.
-export function useConversation(cwd, resumeId) {
+// With resumeId, the past conversation is loaded first, then continued. model and effort ('' = the user's default)
+// are fixed for the conversation: changing one starts it again.
+export function useConversation(cwd, resumeId, { model, effort } = {}) {
   const [status, setStatus] = useState('closed')
   const [messages, setMessages] = useState([])
   const [notices, setNotices] = useState([])
@@ -37,7 +38,8 @@ export function useConversation(cwd, resumeId) {
       ws = new WebSocket(`ws://${location.host}/api/ws`)
       socket.current = ws
       ws.onopen = () =>
-        ws.send(JSON.stringify({ type: 'start', cwd, ...(trust && { trust }), ...(resumeId && { resume: resumeId }) }))
+        ws.send(JSON.stringify({ type: 'start', cwd, ...(trust && { trust }), ...(resumeId && { resume: resumeId }),
+          ...(model && { model }), ...(effort && { effort }) }))
       ws.onmessage = ({ data }) => {
         const event = JSON.parse(data)
         if (event.type === 'started') {
@@ -91,7 +93,7 @@ export function useConversation(cwd, resumeId) {
       leaving = true
       ws?.close()
     }
-  }, [cwd, resumeId, attempt, trustedCwd])
+  }, [cwd, resumeId, attempt, trustedCwd, model, effort])
 
   function send(text) {
     if (status !== 'idle') return

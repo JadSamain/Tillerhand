@@ -15,6 +15,9 @@ warnings.filterwarnings("ignore", category=CanUseToolShadowedWarning)
 
 # Never bypassPermissions, dontAsk or auto: Tillerhand must not weaken Claude Code's safety.
 ALLOWED_MODES = frozenset({"default", "acceptEdits", "plan"})
+# The CLI's model aliases and the SDK's EffortLevel: nothing else reaches the command line.
+MODELS = ("opus", "sonnet", "haiku")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # Settings an administrator manages; they beat every other settings file.
 MANAGED_SETTINGS = Path(
     "/Library/Application Support/ClaudeCode/managed-settings.json" if sys.platform == "darwin"
@@ -91,12 +94,15 @@ def tool_output(content) -> str:
 
 
 def build_options(*, cwd: str, claude_path: str, permission_mode: str, resume: str | None,
-                  on_stderr: Callable[[str], None] | None = None, can_use_tool=None) -> ClaudeAgentOptions:
+                  on_stderr: Callable[[str], None] | None = None, can_use_tool=None, model: str | None = None,
+                  effort: str | None = None) -> ClaudeAgentOptions:
     return ClaudeAgentOptions(
         cwd=cwd,
         cli_path=claude_path,  # the machine's own claude, never the CLI bundled in the SDK
         permission_mode=permission_mode,
         resume=resume,
+        model=model,  # None: the user's own default
+        effort=effort,
         # Explicit: some SDK versions load no settings by default, silently dropping the user's permission rules.
         setting_sources=["user", "project", "local"],
         include_partial_messages=True,

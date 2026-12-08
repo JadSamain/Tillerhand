@@ -256,3 +256,10 @@ def test_history_skips_command_plumbing_and_compact_summaries():
         session_message("user", "hi"),
     ]
     assert history_parts(messages) == [{"role": "You", "parts": [{"kind": "text", "text": "hi"}]}]
+
+
+def test_build_options_passes_model_and_effort():
+    o = build_options(cwd="/tmp", claude_path="/usr/bin/claude", permission_mode="default", resume=None, model="sonnet", effort="high")
+    assert o.model == "sonnet" and o.effort == "high"
+    o = build_options(cwd="/tmp", claude_path="/usr/bin/claude", permission_mode="default", resume=None)
+    assert o.model is None and o.effort is None

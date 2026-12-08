@@ -1,7 +1,7 @@
 :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
 body { margin: 0; }
 main { max-width: 48rem; margin: 0 auto; padding: 1rem; min-height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; }
-header { display: flex; gap: 0.5rem; align-items: center; }
+header { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 header h1 { margin-right: auto; }
 .cwd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; opacity: 0.8; }
 .notice { margin: 0 0 1rem; padding: 0.5rem 1rem; border-radius: 0.5rem; background: #e9a62022; }

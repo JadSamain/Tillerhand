@@ -15,7 +15,7 @@ from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.websockets import WebSocketState
 
-from conversation import (ALLOWED_MODES, build_options, global_config_path, history_parts, is_trusted, resolve_start_mode, to_events,
+from conversation import (ALLOWED_MODES, EFFORTS, MODELS, build_options, global_config_path, history_parts, is_trusted, resolve_start_mode, to_events,
                           user_config_dir)
 from permissions import PermissionBroker
 
@@ -204,6 +204,11 @@ async def conversation(ws: WebSocket):
         resume, requested = start.get("resume"), start.get("permission_mode")
         if not all(v is None or isinstance(v, str) for v in (resume, requested)):
             return await refuse(ws, "resume and permission_mode must be strings")
+        model, effort = start.get("model"), start.get("effort")
+        if model is not None and model not in MODELS:
+            return await refuse(ws, f"model must be one of {', '.join(MODELS)}")
+        if effort is not None and effort not in EFFORTS:
+            return await refuse(ws, f"effort must be one of {', '.join(EFFORTS)}")
         trust = start.get("trust", False)
         if not isinstance(trust, bool):
             return await refuse(ws, "trust must be true or false")
@@ -235,14 +240,15 @@ async def conversation(ws: WebSocket):
 
         broker = PermissionBroker(send=lambda event: send(ws, event), set_mode=set_mode)
         client = make_client(build_options(cwd=str(cwd), claude_path=CLAUDE_PATH, permission_mode=mode, resume=resume,
-                                           on_stderr=on_stderr, can_use_tool=broker.can_use_tool))
+                                           on_stderr=on_stderr, can_use_tool=broker.can_use_tool, model=model, effort=effort))
         # Forwarding starts before connect(): warnings often explain why Claude Code failed to start.
         tasks.add(asyncio.create_task(forward_notices(ws, notices)))
         try:
             await client.connect()
         except Exception as exc:
             return await refuse(ws, str(exc) or type(exc).__name__, 1011)
-        await send(ws, {"type": "started", "cwd": str(cwd), "permission_mode": mode, "ignored_setting": ignored})
+        await send(ws, {"type": "started", "cwd": str(cwd), "permission_mode": mode, "ignored_setting": ignored,
+                        "model": model, "effort": effort})
         state = {"turn": None}  # the reply running now, if any: from the user's message or started by Claude Code
         tasks.add(asyncio.create_task(read_replies(ws, client, state)))
 
