@@ -7,6 +7,7 @@ export default function Composer({ onSend, onStop, busy, disabled, commands = []
   const [input, setInput] = useState('')
   const [files, setFiles] = useState([])
   const [error, setError] = useState(null)
+  const [reading, setReading] = useState(0) // attachments still being read: sending waits for them
   const picker = useRef(null)
   const [highlight, setHighlight] = useState(0)
   const [menuClosed, setMenuClosed] = useState(false) // Escape closes the / menu until the input changes
@@ -30,13 +31,19 @@ export default function Composer({ onSend, onStop, busy, disabled, commands = []
 
   async function attach(list) {
     setError(null)
+    setReading((n) => n + 1)
     try {
-      const next = [...files, ...await Promise.all([...list].map(readAttachment))]
-      const problem = checkTotal(next)
-      if (problem) setError(problem)
-      else setFiles(next)
+      const added = await Promise.all([...list].map(readAttachment))
+      // From the current list: two quick attaches must not overwrite each other.
+      setFiles((current) => {
+        const problem = checkTotal([...current, ...added])
+        setError(problem)
+        return problem ? current : [...current, ...added]
+      })
     } catch (e) {
       setError(e.message)
+    } finally {
+      setReading((n) => n - 1)
     }
   }
 
@@ -67,7 +74,7 @@ export default function Composer({ onSend, onStop, busy, disabled, commands = []
   function send(e) {
     e.preventDefault()
     const message = input.trim()
-    if ((!message && !files.length) || disabled || busy) return
+    if ((!message && !files.length) || disabled || busy || reading) return
     setInput('')
     setFiles([])
     setError(null)
@@ -90,7 +97,7 @@ export default function Composer({ onSend, onStop, busy, disabled, commands = []
               {f.type === 'image' && <img src={`data:${f.media_type};base64,${f.data}`} alt="" />}
               {f.name}
               <button type="button" aria-label={`Remove ${f.name}`}
-                onClick={() => { setFiles(files.filter((_, j) => j !== i)); setError(null) }}>×</button>
+                onClick={() => { setFiles((current) => current.filter((_, j) => j !== i)); setError(null) }}>×</button>
             </li>
           ))}
         </ul>
@@ -128,7 +135,7 @@ export default function Composer({ onSend, onStop, busy, disabled, commands = []
       {busy ? (
         <button type="button" onClick={onStop}>Stop</button>
       ) : (
-        <button disabled={disabled || (!input.trim() && !files.length)}>Send</button>
+        <button disabled={disabled || reading > 0 || (!input.trim() && !files.length)}>Send</button>
       )}
       {error && <p className="error" role="alert">{error}</p>}
     </form>
