@@ -5,6 +5,11 @@ import { addUserMessage, answerPermission, applyEvent, isTurnOver } from './even
 const apply = (messages, ...events) => events.reduce(applyEvent, messages)
 const start = () => addUserMessage([], 'hi')
 
+test('addUserMessage keeps the names of attached files, not their content', () => {
+  assert.deepEqual(addUserMessage([], 'look', ['a.png'])[0], { role: 'You', parts: [{ kind: 'text', text: 'look' }, { kind: 'file', name: 'a.png' }] })
+  assert.deepEqual(addUserMessage([], '', ['a.png'])[0].parts, [{ kind: 'file', name: 'a.png' }])
+})
+
 test('addUserMessage adds the question and an empty reply', () => {
   assert.deepEqual(start(), [
     { role: 'You', parts: [{ kind: 'text', text: 'hi' }] },

@@ -104,10 +104,11 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
     }
   }, [cwd, resumeId, attempt, trustedCwd, model, effort])
 
-  function send(text) {
+  // attachments: from readAttachment in attachments.js.
+  function send(text, attachments = []) {
     if (status !== 'idle') return
-    socket.current.send(JSON.stringify({ type: 'message', text }))
-    setMessages((list) => addUserMessage(list, text))
+    socket.current.send(JSON.stringify({ type: 'message', text, ...(attachments.length && { attachments }) }))
+    setMessages((list) => addUserMessage(list, text, attachments.map((a) => a.name)))
     setStatus('busy')
   }
 

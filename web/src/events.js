@@ -1,7 +1,9 @@
 // Pure reducer from server events to the thread: a reply is an ordered list of parts (text, tool, permission).
 
-export function addUserMessage(messages, text) {
-  return [...messages, { role: 'You', parts: [{ kind: 'text', text }] }, { role: 'Claude', parts: [] }]
+// names: the attached files, shown by name only (the thread keeps no image data).
+export function addUserMessage(messages, text, names = []) {
+  const parts = [...(text ? [{ kind: 'text', text }] : []), ...names.map((name) => ({ kind: 'file', name }))]
+  return [...messages, { role: 'You', parts }, { role: 'Claude', parts: [] }]
 }
 
 export const isTurnOver = (event) => event.type === 'result' || (event.type === 'error' && Boolean(event.ends_turn))

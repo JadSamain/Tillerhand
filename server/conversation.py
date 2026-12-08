@@ -1,5 +1,7 @@
 """Everything specific to the Claude Agent SDK: options, start mode, and SDK message -> browser event."""
 
+import base64
+import html
 import json
 import os
 import subprocess
@@ -129,6 +131,49 @@ def build_options(*, cwd: str, claude_path: str, permission_mode: str, resume: s
         stderr=on_stderr,
         can_use_tool=can_use_tool,  # asked only when Claude Code would prompt; no allowed_tools on purpose
     )
+
+
+# Attachment limits, mirrored in web/src/attachments.js. The total keeps a message under uvicorn's 16 MiB frame limit.
+MAX_ATTACHMENTS = 10
+IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
+MAX_IMAGE_BYTES = 5_000_000
+MAX_TOTAL_BYTES = 8_000_000
+MAX_TEXT_CHARS = 200_000
+
+
+def build_user_message(text: str, attachments: list) -> dict:
+    """One SDK user message: the text with the text files inlined after it, then the images.
+    Raises ValueError, with a message for the user, on any invalid attachment."""
+    if not isinstance(attachments, list) or len(attachments) > MAX_ATTACHMENTS:
+        raise ValueError(f"attachments must be a list of at most {MAX_ATTACHMENTS} files")
+    texts, images, total = [text], [], 0
+    for a in attachments:
+        name = a.get("name") if isinstance(a, dict) else None
+        if not isinstance(name, str) or not 1 <= len(name) <= 255:
+            raise ValueError("each attachment needs a name of 1 to 255 characters")
+        if a.get("type") == "text":
+            if not isinstance(a.get("text"), str) or len(a["text"]) > MAX_TEXT_CHARS:
+                raise ValueError(f"{name}: a text file must be at most {MAX_TEXT_CHARS} characters")
+            texts.append(f'<attached_file name="{html.escape(name)}">\n{a["text"]}\n</attached_file>')
+        elif a.get("type") == "image":
+            if a.get("media_type") not in IMAGE_TYPES:
+                raise ValueError(f"{name}: images must be PNG, JPEG, GIF or WebP")
+            try:
+                size = len(base64.b64decode(a["data"], validate=True))
+            except (KeyError, TypeError, ValueError):
+                raise ValueError(f"{name}: the image data is not valid base64") from None
+            total += size
+            if size > MAX_IMAGE_BYTES:
+                raise ValueError(f"{name}: an image must be at most {MAX_IMAGE_BYTES // 1_000_000} MB")
+            if total > MAX_TOTAL_BYTES:
+                raise ValueError(f"images must be at most {MAX_TOTAL_BYTES // 1_000_000} MB in total")
+            images.append({"type": "image", "source": {"type": "base64", "media_type": a["media_type"], "data": a["data"]}})
+        else:
+            raise ValueError(f"{name}: unknown attachment type")
+    joined = "\n\n".join(t for t in texts if t)
+    # The API refuses an empty text block: a message of images only has none.
+    content = ([{"type": "text", "text": joined}] if joined.strip() else []) + images
+    return {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
 
 
 def edit_fields(name: str, input: dict) -> dict:

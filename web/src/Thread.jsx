@@ -17,6 +17,7 @@ function Part({ part, role, onAnswer }) {
       </details>
     )
   }
+  if (part.kind === 'file') return <span className="chip">{part.name}</span>
   return role === 'Claude' ? <Markdown text={part.text} /> : <p>{part.text}</p>
 }
 

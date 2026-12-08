@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import subprocess
 import time
@@ -59,6 +60,8 @@ class FakeClient:
     async def query(self, text):
         if self.fail_query:
             raise self.fail_query
+        if not isinstance(text, str):  # an async iterable of user messages, as with attachments
+            text = [message async for message in text]
         self.queries.append(text)
         self.sent.put_nowait(text)
 
@@ -702,3 +705,35 @@ def test_started_says_git(tmp_path_factory, fake):
         with client.websocket_connect(WS) as ws:
             ws.send_json({"type": "start", "cwd": str(folder)})
             assert ws.receive_json()["git"] is expected
+
+
+IMAGE = {"type": "image", "name": "a.png", "media_type": "image/png", "data": base64.b64encode(b"png").decode()}
+
+
+def test_message_with_attachments_reaches_claude(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+        ws.send_json({"type": "message", "text": "", "attachments": [IMAGE]})
+        assert [ws.receive_json()["type"] for _ in range(3)] == ["ready", "text", "result"]
+    [sent] = fake.queries
+    assert [b["type"] for b in sent[0]["message"]["content"]] == ["image"]
+
+
+def test_bad_attachment_keeps_conversation_alive(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+        ws.send_json({"type": "message", "text": "look", "attachments": [{**IMAGE, "media_type": "image/svg+xml"}]})
+        error = ws.receive_json()
+        assert error["type"] == "error" and error["ends_turn"] is False
+        ws.send_json({"type": "message", "text": "hi"})
+        assert [ws.receive_json()["type"] for _ in range(3)] == ["ready", "text", "result"]
+    assert fake.queries == ["hi"]
+
+
+def test_empty_text_needs_attachments(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+        for message in [{"text": ""}, {"text": "", "attachments": []}, {"text": "x" * 100_001, "attachments": [IMAGE]}]:
+            ws.send_json({"type": "message", **message})
+            assert ws.receive_json()["message"] == "text must be 1 to 100000 characters"
+    assert fake.queries == []

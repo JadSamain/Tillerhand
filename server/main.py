@@ -16,8 +16,8 @@ from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.websockets import WebSocketState
 
-from conversation import (ALLOWED_MODES, EFFORTS, MODELS, build_options, git_diff, global_config_path, history_parts, is_git_repo,
-                          is_trusted, resolve_start_mode, to_events, user_config_dir)
+from conversation import (ALLOWED_MODES, EFFORTS, MODELS, build_options, build_user_message, git_diff, global_config_path,
+                          history_parts, is_git_repo, is_trusted, resolve_start_mode, to_events, user_config_dir)
 from permissions import PermissionBroker
 
 CLAUDE_PATH: str | None = None
@@ -196,9 +196,13 @@ async def read_replies(ws: WebSocket, client, state: dict):
         await refuse(ws, str(exc) or type(exc).__name__, 1011)
 
 
-async def send_query(ws: WebSocket, client, text: str):
+async def send_query(ws: WebSocket, client, prompt: str | dict):
+    """prompt: the text, or one user message with attachments (the SDK takes those as an async iterable)."""
+    async def one_message():
+        yield prompt
+
     try:
-        await client.query(text)
+        await client.query(prompt if isinstance(prompt, str) else one_message())
     except Exception as exc:
         await refuse(ws, str(exc) or type(exc).__name__, 1011)
 
@@ -309,16 +313,23 @@ async def conversation(ws: WebSocket):
             if message.get("type") != "message":
                 await send_error(ws, f"unknown message type: {message.get('type')}")
                 continue
-            text = message.get("text")
-            if not isinstance(text, str) or not 1 <= len(text) <= 100_000:
+            text, attachments = message.get("text"), message.get("attachments")
+            # With attachments the text may be empty.
+            if not isinstance(text, str) or not (0 if attachments else 1) <= len(text) <= 100_000:
                 await send_error(ws, "text must be 1 to 100000 characters")
                 continue
             if running:
                 await send_error(ws, "a reply is already running")
                 continue
+            # Built (and so checked) before the turn starts: a refused attachment starts nothing.
+            try:
+                prompt = build_user_message(text, attachments) if attachments else text
+            except ValueError as exc:
+                await send_error(ws, str(exc))
+                continue
             state["turn"] = new_turn()
             # In its own task, so the browser is still read while Claude Code takes the message.
-            tasks.add(asyncio.create_task(send_query(ws, client, text)))
+            tasks.add(asyncio.create_task(send_query(ws, client, prompt)))
     except WebSocketDisconnect:
         pass
     finally:

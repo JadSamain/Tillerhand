@@ -1,3 +1,4 @@
+import base64
 import json
 
 import pytest
@@ -5,8 +6,8 @@ from claude_agent_sdk import AssistantMessage, SessionMessage, ResultMessage, Sy
 from claude_agent_sdk.types import StreamEvent
 
 import conversation
-from conversation import (build_options, global_config_path, history_parts, is_trusted, resolve_start_mode, summarize_tool, to_events,
-                          tool_output)
+from conversation import (build_options, build_user_message, global_config_path, history_parts, is_trusted, resolve_start_mode,
+                          summarize_tool, to_events, tool_output)
 
 
 @pytest.fixture(autouse=True)
@@ -286,3 +287,46 @@ def test_history_keeps_edits_for_the_files_view():
     messages = [session_message("assistant", [{"type": "tool_use", "id": "t1", "name": "Edit", "input": edit}])]
     part = history_parts(messages)[0]["parts"][0]
     assert part["file_path"] == "/a/b.py" and part["edit"] == edit
+
+
+PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 20).decode()
+
+
+def test_build_user_message_with_text_file_and_image():
+    message = build_user_message("look", [{"type": "text", "name": "notes.md", "text": "hi"},
+                                          {"type": "image", "name": "a.png", "media_type": "image/png", "data": PNG}])
+    assert message == {"type": "user", "parent_tool_use_id": None, "message": {"role": "user", "content": [
+        {"type": "text", "text": "look\n\n<attached_file name=\"notes.md\">\nhi\n</attached_file>"},
+        {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PNG}}]}}
+
+
+def test_build_user_message_escapes_names_and_skips_empty_text():
+    message = build_user_message("", [{"type": "text", "name": 'a"<b>&.txt', "text": "x"},
+                                      {"type": "image", "name": "a.png", "media_type": "image/png", "data": PNG}])
+    content = message["message"]["content"]
+    assert content[0]["text"] == '<attached_file name="a&quot;&lt;b&gt;&amp;.txt">\nx\n</attached_file>'
+    only_image = build_user_message("", [{"type": "image", "name": "a.png", "media_type": "image/png", "data": PNG}])
+    assert [b["type"] for b in only_image["message"]["content"]] == ["image"]
+
+
+def image(size=10, media_type="image/png", name="a.png"):
+    return {"type": "image", "name": name, "media_type": media_type, "data": base64.b64encode(b"x" * size).decode()}
+
+
+@pytest.mark.parametrize("attachments", [
+    [image(media_type="image/svg+xml")],
+    [{**image(), "data": "not base64!"}],
+    [image(5_000_001)],
+    [image()] * 11,
+    [image(4_000_000), image(4_000_001)],
+    [image(name=3)],
+    [image(name="")],
+    [{"type": "text", "name": "big.txt", "text": "x" * 200_001}],
+    [{"type": "text", "name": "a.txt", "text": 3}],
+    [{"type": "video", "name": "a.mp4"}],
+    ["junk"],
+    "junk",
+])
+def test_build_user_message_refuses(attachments):
+    with pytest.raises(ValueError):
+        build_user_message("hi", attachments)
