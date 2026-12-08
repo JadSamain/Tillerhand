@@ -288,7 +288,8 @@ GIT_DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv")
 
 
 def run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
-    # A list, never a shell. No fsmonitor, external diff or textconv: a repository's config must not run programs.
+    # A list, never a shell. No fsmonitor, external diff or textconv. The repository's config can still run programs
+    # (clean filters, for one): callers only use folders open in a conversation, which the user trusted.
     return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(cwd), *args],
                           capture_output=True, text=True, errors="replace", timeout=10)
 

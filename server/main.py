@@ -3,6 +3,7 @@ import json
 import shutil
 import subprocess
 import uuid
+from collections import Counter
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -23,6 +24,9 @@ from permissions import PermissionBroker
 CLAUDE_PATH: str | None = None
 make_client = ClaudeSDKClient
 STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
+# Folders with a started conversation now, and how many. /api/diff runs git, and a repository's config can make git
+# run programs (clean filters): only in a folder the user opened, and so trusted, where Claude Code runs git anyway.
+OPEN_FOLDERS: Counter[Path] = Counter()
 
 
 @asynccontextmanager
@@ -100,6 +104,8 @@ def session(session_id: str, cwd: str | None = None):
 @app.get("/api/diff")
 def diff(cwd: str | None = None, path: str | None = None):
     root = require_folder(cwd)
+    if not OPEN_FOLDERS[root]:
+        raise HTTPException(403, "open this folder in a conversation first")
     try:
         target = (root / (path or "")).resolve()  # an absolute path replaces root; symlinks are followed
     except (OSError, ValueError):
@@ -107,6 +113,8 @@ def diff(cwd: str | None = None, path: str | None = None):
     # Checked before git runs: nothing outside the folder is ever read.
     if not path or target is None or not target.is_relative_to(root):
         raise HTTPException(400, "path must be inside the folder")
+    if target.is_dir():  # a folder, "." included, would give a whole tree's diff
+        raise HTTPException(400, "path must be a file")
     if not is_git_repo(root):
         raise HTTPException(400, "not a git repository")
     try:
@@ -217,7 +225,7 @@ async def interrupt(ws: WebSocket, client):
 @app.websocket("/api/ws")
 async def conversation(ws: WebSocket):
     await ws.accept()
-    client = broker = None
+    client = broker = opened = None
     tasks: set[asyncio.Task] = set()
     try:
         start = await receive_json(ws)
@@ -275,6 +283,8 @@ async def conversation(ws: WebSocket):
         await send(ws, {"type": "started", "cwd": str(cwd), "permission_mode": mode, "ignored_setting": ignored,
                         "model": model, "effort": effort, "git": await asyncio.to_thread(is_git_repo, cwd),
                         "slash_commands": command_names(await client.get_server_info())})
+        OPEN_FOLDERS[cwd] += 1
+        opened = cwd
         state = {"turn": None}  # the reply running now, if any: from the user's message or started by Claude Code
         tasks.add(asyncio.create_task(read_replies(ws, client, state)))
 
@@ -335,6 +345,10 @@ async def conversation(ws: WebSocket):
         pass
     finally:
         # Shielded: if this handler is itself cancelled, cleanup must still finish.
+        if opened is not None:
+            OPEN_FOLDERS[opened] -= 1
+            if OPEN_FOLDERS[opened] <= 0:
+                del OPEN_FOLDERS[opened]
         with anyio.CancelScope(shield=True):
             # First: a request left unanswered is denied, never left hanging (sends are no-ops once closed).
             if broker is not None:

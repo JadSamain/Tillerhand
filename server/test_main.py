@@ -659,13 +659,23 @@ def git(cwd, *args):
                    check=True, capture_output=True)
 
 
+def make_repo(path):
+    git(path, "init", "-q")
+    (path / "a.txt").write_text("one\n")
+    git(path, "add", "a.txt")
+    git(path, "commit", "-qm", "first")
+    return path
+
+
+def open_folder(monkeypatch, path):
+    """As if a conversation had this folder open: /api/diff serves no other."""
+    monkeypatch.setitem(main.OPEN_FOLDERS, path.resolve(), 1)
+
+
 @pytest.fixture
-def repo(tmp_path):
-    git(tmp_path, "init", "-q")
-    (tmp_path / "a.txt").write_text("one\n")
-    git(tmp_path, "add", "a.txt")
-    git(tmp_path, "commit", "-qm", "first")
-    return tmp_path
+def repo(tmp_path, monkeypatch):
+    open_folder(monkeypatch, tmp_path)
+    return make_repo(tmp_path)
 
 
 def test_diff_of_a_changed_file(repo):
@@ -703,7 +713,31 @@ def test_diff_refuses_paths_outside_the_folder(repo, tmp_path_factory, monkeypat
         assert client.get("/api/diff", params={"cwd": str(repo), "path": path}).status_code == 400, path
 
 
-def test_diff_outside_git_is_400(tmp_path):
+def test_diff_refuses_a_directory(repo):
+    (repo / "sub").mkdir()
+    for path in [".", "sub", str(repo)]:
+        assert client.get("/api/diff", params={"cwd": str(repo), "path": path}).status_code == 400, path
+
+
+def test_diff_only_for_a_folder_open_in_a_conversation(tmp_path, fake, monkeypatch):
+    make_repo(tmp_path)
+    (tmp_path / "a.txt").write_text("two\n")
+    params = {"cwd": str(tmp_path), "path": "a.txt"}
+    run = subprocess.run
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: calls.append(a) or run(*a, **kw))
+    # A repository's config can run programs (clean filters) when git diff runs: never for a folder not open.
+    response = client.get("/api/diff", params=params)
+    assert response.status_code == 403 and calls == []
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)})
+        ws.receive_json()
+        assert "+two" in client.get("/api/diff", params=params).json()["diff"]
+    assert client.get("/api/diff", params=params).status_code == 403
+
+
+def test_diff_outside_git_is_400(tmp_path, monkeypatch):
+    open_folder(monkeypatch, tmp_path)
     (tmp_path / "a.txt").write_text("one\n")
     assert client.get("/api/diff", params={"cwd": str(tmp_path), "path": "a.txt"}).status_code == 400
     assert client.get("/api/diff", params={"cwd": "relative", "path": "a.txt"}).status_code == 400
