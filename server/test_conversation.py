@@ -322,15 +322,32 @@ def test_build_user_message_escapes_names_and_skips_empty_text():
 
 
 def image(size=10, media_type="image/png", name="a.png"):
-    return {"type": "image", "name": name, "media_type": media_type, "data": base64.b64encode(b"x" * size).decode()}
+    data = b"\x89PNG\r\n\x1a\n" + b"x" * (size - 8)
+    return {"type": "image", "name": name, "media_type": media_type, "data": base64.b64encode(data).decode()}
+
+
+def test_build_user_message_uses_the_type_the_bytes_show():
+    webp = base64.b64encode(b"RIFF\x00\x00\x00\x00WEBPVP8 ").decode()
+    for data, expected in [(webp, "image/webp"), (base64.b64encode(b"\xff\xd8\xff\xe0").decode(), "image/jpeg"),
+                           (base64.b64encode(b"GIF89a").decode(), "image/gif"), (PNG, "image/png")]:
+        message = build_user_message("", [{"type": "image", "name": "a.jpg", "media_type": "image/jpeg", "data": data}])
+        assert message["message"]["content"][0]["source"]["media_type"] == expected
+
+
+def test_image_limit_is_on_the_base64_length():
+    # The API's 5 MB limit is on the base64 data: 3 932 160 bytes make exactly 5 242 880 characters.
+    assert build_user_message("", [image(3_932_160)])["message"]["content"][0]["type"] == "image"
+    with pytest.raises(ValueError):
+        build_user_message("", [image(3_932_161)])
 
 
 @pytest.mark.parametrize("attachments", [
     [image(media_type="image/svg+xml")],
     [{**image(), "data": "not base64!"}],
     [image(5_000_001)],
+    [{**image(), "data": base64.b64encode(b"random bytes, not an image").decode()}],
     [image()] * 11,
-    [image(4_000_000), image(4_000_001)],
+    [image(3_000_000)] * 3,
     [image(name=3)],
     [image(name="")],
     [{"type": "text", "name": "big.txt", "text": "x" * 200_001}],

@@ -1,7 +1,8 @@
 // The server's limits (server/conversation.py), checked here first so the user sees the problem before sending.
 export const MAX_ATTACHMENTS = 10
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
-export const MAX_IMAGE_BYTES = 5_000_000
+export const MAX_IMAGE_BASE64 = 5 * 1024 * 1024 // the API's limit, on the base64 data
+const MAX_IMAGE_BYTES = MAX_IMAGE_BASE64 / 4 * 3 // 3 932 160
 export const MAX_TOTAL_BYTES = 8_000_000
 export const MAX_TEXT_CHARS = 200_000
 
@@ -16,7 +17,7 @@ export async function readAttachment(file) {
   const name = file.name.slice(0, 255) || 'attachment'
   if (file.type.startsWith('image/')) {
     if (!IMAGE_TYPES.includes(file.type)) throw new Error(`${file.name}: images must be PNG, JPEG, GIF or WebP`)
-    if (file.size > MAX_IMAGE_BYTES) throw new Error(`${file.name}: an image must be at most 5 MB`)
+    if (file.size > MAX_IMAGE_BYTES) throw new Error(`${file.name}: an image must be at most 3.9 MB (5 MB once encoded)`)
     return { type: 'image', name, media_type: file.type, data: toBase64(new Uint8Array(await file.arrayBuffer())) }
   }
   // A character is at most 4 bytes in UTF-8: a larger file is never read whole.

@@ -753,7 +753,7 @@ def test_started_says_git(tmp_path_factory, fake):
             assert ws.receive_json()["git"] is expected
 
 
-IMAGE = {"type": "image", "name": "a.png", "media_type": "image/png", "data": base64.b64encode(b"png").decode()}
+IMAGE = {"type": "image", "name": "a.png", "media_type": "image/png", "data": base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()}
 
 
 def test_message_with_attachments_reaches_claude(tmp_path, fake):

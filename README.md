@@ -29,7 +29,7 @@ In a conversation:
 - **Model** and **Effort** choose them for a new conversation (Default keeps your own); they are fixed once it has a message.
 - Under each reply: its tokens and an estimated cost (a claude.ai subscription is not billed per token).
 - **Files changed** lists the files Claude edited, with their git diff (or Claude's edits, outside a git repository).
-- **Attach**, paste or drop images (PNG, JPEG, GIF, WebP, up to 5 MB) and text files to send them with a message.
+- **Attach**, paste or drop images (PNG, JPEG, GIF, WebP, up to 3.9 MB each, 8 MB in all) and text files to send them with a message.
 - Typing `/` lists the conversation's commands and skills: arrows to choose, Enter or Tab to complete.
 
 - Tillerhand drives your own `claude` with your own settings and sign-in. It installs nothing and never touches your credentials.

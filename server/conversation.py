@@ -133,12 +133,26 @@ def build_options(*, cwd: str, claude_path: str, permission_mode: str, resume: s
     )
 
 
-# Attachment limits, mirrored in web/src/attachments.js. The total keeps a message under uvicorn's 16 MiB frame limit.
+# Attachment limits, mirrored in web/src/attachments.js. The total keeps a message under uvicorn's 16 MiB frame limit:
+# 8 MB of images is about 10.7 MB of base64, plus 10 texts of 200 000 characters.
 MAX_ATTACHMENTS = 10
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
-MAX_IMAGE_BYTES = 5_000_000
+MAX_IMAGE_BASE64 = 5 * 1024 * 1024  # the API's limit, on the base64 data: 3 932 160 bytes
 MAX_TOTAL_BYTES = 8_000_000
 MAX_TEXT_CHARS = 200_000
+
+
+def image_type(data: bytes) -> str | None:
+    """The type the bytes show, among those the API takes: a file's extension can lie, and the API refuses a mismatch."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 def build_user_message(text: str, attachments: list) -> dict:
@@ -158,16 +172,20 @@ def build_user_message(text: str, attachments: list) -> dict:
         elif a.get("type") == "image":
             if a.get("media_type") not in IMAGE_TYPES:
                 raise ValueError(f"{name}: images must be PNG, JPEG, GIF or WebP")
+            data = a.get("data")
+            if isinstance(data, str) and len(data) > MAX_IMAGE_BASE64:
+                raise ValueError(f"{name}: an image must be at most 3.9 MB (5 MB once encoded)")
             try:
-                size = len(base64.b64decode(a["data"], validate=True))
-            except (KeyError, TypeError, ValueError):
+                decoded = base64.b64decode(data, validate=True)
+            except (TypeError, ValueError):
                 raise ValueError(f"{name}: the image data is not valid base64") from None
-            total += size
-            if size > MAX_IMAGE_BYTES:
-                raise ValueError(f"{name}: an image must be at most {MAX_IMAGE_BYTES // 1_000_000} MB")
+            media_type = image_type(decoded)  # what the bytes are, not what the extension said
+            if media_type is None:
+                raise ValueError(f"{name}: not a PNG, JPEG, GIF or WebP image")
+            total += len(decoded)
             if total > MAX_TOTAL_BYTES:
                 raise ValueError(f"images must be at most {MAX_TOTAL_BYTES // 1_000_000} MB in total")
-            images.append({"type": "image", "source": {"type": "base64", "media_type": a["media_type"], "data": a["data"]}})
+            images.append({"type": "image", "source": {"type": "base64", "media_type": media_type, "data": data}})
         else:
             raise ValueError(f"{name}: unknown attachment type")
     joined = "\n\n".join(t for t in texts if t)
