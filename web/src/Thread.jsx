@@ -1,5 +1,6 @@
 import Markdown from './markdown.js'
 import PermissionCard from './PermissionCard.jsx'
+import { formatUsage } from './usage.js'
 
 const MARKERS = { running: '…', done: '✓', error: '✗', stopped: '■' }
 
@@ -30,6 +31,11 @@ export default function Thread({ messages, busy, onAnswer }) {
           {m.stopped && <p className="muted">Stopped.</p>}
           {m.error && <p className="error">{m.error}</p>}
           {m.denied?.length > 0 && <p className="error">Blocked (no permission): {m.denied.join(', ')}</p>}
+          {m.done && formatUsage(m.usage, m.cost) && (
+            <p className="usage" title="Estimated from token counts; a claude.ai subscription is not billed per token">
+              {formatUsage(m.usage, m.cost)}
+            </p>
+          )}
         </article>
       ))}
     </section>

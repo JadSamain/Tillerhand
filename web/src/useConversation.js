@@ -33,6 +33,9 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
     let started = false
     let ws = null
     const trust = trustedCwd === cwd
+    // Claude Code's cost is a running total for the session, carried over on resume: a reply costs the difference
+    // from the previous result. A resumed conversation's earlier total is unknown, so its first reply shows no cost.
+    let lastTotal = resumeId ? null : 0
 
     function open() {
       ws = new WebSocket(`ws://${location.host}/api/ws`)
@@ -58,6 +61,12 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
           setStatus((s) => (s === 'idle' ? 'busy' : s))
         } else if (event.type === 'notice') {
           setNotices((list) => [...list, event.text].slice(-MAX_NOTICES))
+        } else if (event.type === 'result') {
+          const total = event.cost_usd
+          const cost = typeof total === 'number' && lastTotal !== null ? Math.max(0, total - lastTotal) : null
+          if (typeof total === 'number') lastTotal = total
+          setMessages((list) => applyEvent(list, { ...event, cost_usd: cost }))
+          setStatus((s) => (s === 'busy' ? 'idle' : s))
         } else {
           setMessages((list) => applyEvent(list, event))
           // A refused request ("a reply is already running") leaves the running reply, and its Stop button, in place.

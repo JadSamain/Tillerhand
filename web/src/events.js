@@ -88,6 +88,8 @@ export function applyEvent(messages, event) {
         done: true,
         stopped: Boolean(event.stopped),
         denied: blocked(reply, event),
+        usage: event.usage ?? null,
+        cost: event.cost_usd ?? null,
         // A stopped turn ends with an "error" result from Claude Code; it is not one for the user.
         ...(event.error && !event.stopped && { error: event.error }),
       }))

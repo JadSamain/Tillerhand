@@ -174,3 +174,9 @@ test('a result with no reply running changes nothing', () => {
   const done = apply(start(), { type: 'text', text: 'first' }, { type: 'result' })
   assert.equal(apply(done, { type: 'result', error: 'late' }), done)
 })
+
+test('a result keeps its usage and cost on the reply', () => {
+  const usage = { input_tokens: 5, output_tokens: 7 }
+  const m = apply(start(), { type: 'result', denied: [], usage, cost_usd: 0.002 })
+  assert.deepEqual([m.at(-1).usage, m.at(-1).cost], [usage, 0.002])
+})
