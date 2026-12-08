@@ -26,6 +26,11 @@ In a conversation:
 - Every parameter of a request is shown; running outside the sandbox is flagged as a warning. A request too large to show in full can only be denied, except a large file write, whose content is shown cut.
 - A request left unanswered for 10 minutes, or still pending when you press Stop or close the tab, is denied.
 - The **Mode** selector switches the conversation between Normal, Accept edits and Plan at any time. Your own permission rules still apply first: what your settings already allow or deny never shows a card.
+- **Model** and **Effort** choose them for a new conversation (Default keeps your own); they are fixed once it has a message.
+- Under each reply: its tokens and an estimated cost (a claude.ai subscription is not billed per token).
+- **Files changed** lists the files Claude edited, with their git diff (or Claude's edits, outside a git repository).
+- **Attach**, paste or drop images (PNG, JPEG, GIF, WebP, up to 5 MB) and text files to send them with a message.
+- Typing `/` lists the conversation's commands and skills: arrows to choose, Enter or Tab to complete.
 
 - Tillerhand drives your own `claude` with your own settings and sign-in. It installs nothing and never touches your credentials.
 - Opening a folder you have not trusted in Claude Code asks you to confirm first, like the CLI's trust dialog: a folder's settings can run hooks and pre-approve actions. Tillerhand does not record your answer.
