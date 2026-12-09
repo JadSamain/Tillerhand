@@ -56,6 +56,15 @@ test('a result carries its error and denied tools', () => {
   assert.deepEqual(m.at(-1).denied, ['Bash'])
 })
 
+test('an API error shown as reply text is not repeated as the error', () => {
+  const text = { type: 'text', text: 'API Error: 529 Overloaded' }
+  const m = apply(start(), text, { type: 'result', is_error: true, error: 'API Error: 529 Overloaded\n', denied: [] })
+  assert.deepEqual(m.at(-1).parts, [{ kind: 'text', text: 'API Error: 529 Overloaded' }])
+  assert.equal(m.at(-1).error, undefined)
+  const other = apply(start(), text, { type: 'result', is_error: true, error: 'error_max_turns', denied: [] })
+  assert.equal(other.at(-1).error, 'error_max_turns')
+})
+
 test('an error with no Claude reply yet creates one; later errors append', () => {
   const m = apply([], { type: 'error', message: 'a' }, { type: 'error', message: 'b' })
   assert.deepEqual(m, [{ role: 'Claude', parts: [], error: 'a\nb' }])

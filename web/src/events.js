@@ -43,6 +43,11 @@ function blocked(reply, event) {
   })
 }
 
+const sameAsLastText = (reply, error) => {
+  const last = reply.parts.at(-1)
+  return last?.kind === 'text' && last.text.trim() === String(error).trim()
+}
+
 const lastIsReply = (messages) => messages.at(-1)?.role === 'Claude'
 const replyRunning = (messages) => lastIsReply(messages) && !messages.at(-1).done
 
@@ -102,8 +107,9 @@ export function applyEvent(messages, event) {
         denied: blocked(reply, event),
         usage: event.usage ?? null,
         cost: event.cost_usd ?? null,
-        // A stopped turn ends with an "error" result from Claude Code; it is not one for the user.
-        ...(event.error && !event.stopped && { error: event.error }),
+        // A stopped turn ends with an "error" result from Claude Code; it is not one for the user. An API error
+        // already came as the reply's text: it is shown once.
+        ...(event.error && !event.stopped && !sameAsLastText(reply, event.error) && { error: event.error }),
       }))
     case 'error':
       // A refused answer: that card is open again, with the error on it.
