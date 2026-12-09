@@ -184,12 +184,32 @@ def test_requests_without_the_key_are_refused(fake):
     assert closed.value.code == 1008 and fake.options is None
 
 
-def test_token_link_sets_the_cookie_and_hides_the_key():
-    response = TestClient(main.app, base_url="http://localhost").get(f"/?token={KEY}", follow_redirects=False)
-    assert response.status_code == 303 and response.headers["location"] == "/"
+# The launcher opens the link from a file:// page, so the browser calls the navigation cross-site.
+PAGE = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document"}
+
+
+@pytest.mark.parametrize("headers", [{}, {**PAGE, "sec-fetch-site": "cross-site"}, {**PAGE, "sec-fetch-site": "none"}])
+def test_token_link_sets_the_cookie_and_hides_the_key(headers):
+    response = TestClient(main.app, base_url="http://localhost").get(f"/?token={KEY}", headers=headers, follow_redirects=False)
+    assert response.status_code == 200 and KEY not in response.text
+    # A page that moves on to / by itself: that navigation starts on this origin, so the Strict cookie goes with it.
+    assert '<meta http-equiv="refresh" content="0;url=/">' in response.text and 'href="/"' in response.text
+    assert response.headers["referrer-policy"] == "no-referrer" and response.headers["cache-control"] == "no-store"
     cookie = response.headers["set-cookie"]
     assert f"tillerhand_80={KEY}" in cookie and "HttpOnly" in cookie and "Path=/" in cookie
     assert "samesite=strict" in cookie.lower()
+
+
+@pytest.mark.parametrize("headers, token", [
+    ({"sec-fetch-site": "cross-site", "sec-fetch-mode": "no-cors", "sec-fetch-dest": "image"}, KEY),
+    ({"sec-fetch-site": "cross-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe"}, KEY),
+    ({"sec-fetch-site": "cross-site", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty"}, KEY),
+    ({"sec-fetch-site": "cross-site", **PAGE}, "0" * 64),
+    ({"sec-fetch-site": "cross-site", **PAGE, "origin": "http://evil.test"}, "0" * 64),
+])
+def test_cross_site_token_link_must_be_a_page_with_the_key(headers, token):
+    response = TestClient(main.app, base_url="http://localhost").get(f"/?token={token}", headers=headers, follow_redirects=False)
+    assert response.status_code == 403 and "set-cookie" not in response.headers
 
 
 def test_wrong_key_or_wrong_path_is_refused():
@@ -199,6 +219,15 @@ def test_wrong_key_or_wrong_path_is_refused():
     response = bare.get(f"/api/projects?token={KEY}", follow_redirects=False)
     assert response.status_code == 401 and "set-cookie" not in response.headers
     assert bare.get("/?token=é", follow_redirects=False).status_code == 401
+    cross_site = {"sec-fetch-site": "cross-site", **PAGE}
+    assert bare.get(f"/api/projects?token={KEY}", headers=cross_site, follow_redirects=False).status_code == 403
+
+
+def test_websocket_with_the_key_in_its_address_but_no_cookie_is_refused(fake):
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with TestClient(main.app, base_url="http://localhost").websocket_connect(f"{WS}?token={KEY}") as ws:
+            ws.receive_json()
+    assert closed.value.code == 1008 and fake.options is None
 
 
 def test_cookie_of_another_port_or_launch_is_refused(fake):

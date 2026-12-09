@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 import anyio
 from claude_agent_sdk import ClaudeSDKClient, get_session_messages, list_sessions
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -45,6 +45,25 @@ async def lifespan(_app):
     yield
 
 
+def cookie_name(port: int) -> str:
+    return f"tillerhand_{port}"  # one per port: two Tillerhands in the same browser keep their own
+
+
+def is_launch_key(value: str) -> bool:
+    return secrets.compare_digest(value.encode(), LAUNCH_KEY.encode())
+
+
+def is_launch_link(scope) -> bool:
+    """The link ./tillerhand prints, opened as a page. From the launcher's file:// page the browser calls it cross-site:
+    safe to let through, since it must carry the key. An <img>, a fetch or a frame stays refused."""
+    if scope["type"] != "http" or scope["method"] != "GET" or scope["path"] != "/":
+        return False
+    headers = Headers(scope=scope)
+    page = headers.get("sec-fetch-mode") == "navigate" and headers.get("sec-fetch-dest") == "document"
+    no_metadata = not any(name in headers for name in ("sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest"))  # curl
+    return (page or no_metadata) and is_launch_key(HTTPConnection(scope).query_params.get("token", ""))
+
+
 class SameOriginOnly:
     """Another website open in the same browser must not be able to drive Claude Code or read its data."""
 
@@ -52,7 +71,7 @@ class SameOriginOnly:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] in ("http", "websocket"):
+        if scope["type"] in ("http", "websocket") and not is_launch_link(scope):
             headers = Headers(scope=scope)
             origin, site = headers.get("origin"), headers.get("sec-fetch-site")
             # Sec-Fetch-Site also catches requests that carry no Origin, such as an <img> on another site.
@@ -64,14 +83,6 @@ class SameOriginOnly:
         await self.app(scope, receive, send)
 
 
-def cookie_name(port: int) -> str:
-    return f"tillerhand_{port}"  # one per port: two Tillerhands in the same browser keep their own
-
-
-def is_launch_key(value: str) -> bool:
-    return secrets.compare_digest(value.encode(), LAUNCH_KEY.encode())
-
-
 class RequireLaunchKey:
     """Other accounts on this machine can reach 127.0.0.1 too: only the browser given this launch's key gets in."""
 
@@ -80,14 +91,15 @@ class RequireLaunchKey:
 
     async def __call__(self, scope, receive, send):
         if scope["type"] in ("http", "websocket"):
-            connection, name = HTTPConnection(scope), cookie_name(scope["server"][1])
-            token = connection.query_params.get("token", "") if scope["type"] == "http" and scope["method"] == "GET" else ""
-            if scope["path"] == "/" and is_launch_key(token):
-                # Trade the key for a cookie and drop it from the address bar and history.
-                response = RedirectResponse("/", status_code=303)
+            name = cookie_name(scope["server"][1])
+            if is_launch_link(scope):
+                # Trade the key for a cookie, then move on to / from this origin: a redirect would keep the cross-site
+                # chain, and the Strict cookie would not be sent. The key leaves the address bar.
+                page = '<!doctype html><meta http-equiv="refresh" content="0;url=/"><a href="/">Open Tillerhand</a>'
+                response = HTMLResponse(page, headers={"Referrer-Policy": "no-referrer", "Cache-Control": "no-store"})
                 response.set_cookie(name, LAUNCH_KEY, httponly=True, samesite="strict")
                 return await response(scope, receive, send)
-            if not is_launch_key(connection.cookies.get(name, "")):
+            if not is_launch_key(HTTPConnection(scope).cookies.get(name, "")):
                 if scope["type"] == "websocket":
                     return await send({"type": "websocket.close", "code": 1008})
                 page = "<p>Open Tillerhand with the link <code>./tillerhand</code> printed in your terminal.</p>"
