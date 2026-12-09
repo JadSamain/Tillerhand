@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Start Tillerhand on http://localhost:8787 with the Claude Code installed on this machine.
+# Start Tillerhand on http://127.0.0.1:8787 with the Claude Code installed on this machine.
 # TILLERHAND_PORT picks another port; TILLERHAND_NO_BROWSER=1 only prints the link.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 port="${TILLERHAND_PORT:-8787}"
-if ! [[ "$port" =~ ^[0-9]+$ ]]; then
-  echo "tillerhand: TILLERHAND_PORT must be a port number, not '$port'" >&2
+if ! [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
+  echo "tillerhand: TILLERHAND_PORT must be a port number from 1 to 65535, not '$port'" >&2
   exit 1
 fi
 
@@ -28,7 +28,8 @@ fi
 # environment and to the browser through a private file: never on a command line, where `ps` would show it.
 TILLERHAND_TOKEN="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"  # not tr|head: SIGPIPE fails under pipefail
 export TILLERHAND_TOKEN
-link="http://localhost:$port/?token=$TILLERHAND_TOKEN"
+# 127.0.0.1, not localhost: localhost may go to [::1] first, where another account could listen and get the key.
+link="http://127.0.0.1:$port/?token=$TILLERHAND_TOKEN"
 dir="$(umask 077 && mktemp -d)"
 (umask 077 && printf '<!doctype html><meta http-equiv="refresh" content="0; url=%s"><a href="%s">Open Tillerhand</a>\n' "$link" "$link" >"$dir/open.html")
 echo "Tillerhand: $link"
@@ -41,4 +42,4 @@ if [ "$(uname)" = Darwin ]; then opener=open; else opener=xdg-open; fi
   rm -rf "$dir"
 } &
 
-exec uv run --project server uvicorn main:app --app-dir server --host 127.0.0.1 --port "$port"
+exec uv run --project server uvicorn main:app --app-dir server --host 127.0.0.1 --port "$port" --no-access-log  # the log would show the link
