@@ -1,11 +1,14 @@
 """Everything specific to the Claude Agent SDK: options, start mode, and SDK message -> browser event."""
 
 import base64
+import codecs
 import html
 import json
 import os
+import selectors
 import subprocess
 import sys
+import time
 import warnings
 from collections.abc import Callable
 from pathlib import Path
@@ -306,11 +309,43 @@ MAX_DIFF = 500_000
 GIT_DIFF = ("diff", "--no-color", "--no-ext-diff", "--no-textconv")
 
 
-def run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+GIT_TIMEOUT = 10
+
+
+def git_command(cwd: Path, *args: str) -> list[str]:
     # A list, never a shell. No fsmonitor, external diff or textconv. The repository's config can still run programs
     # (clean filters, for one): callers only use folders open in a conversation, which the user trusted.
-    return subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(cwd), *args],
-                          capture_output=True, text=True, errors="replace", timeout=10)
+    return ["git", "-c", "core.fsmonitor=false", "-C", str(cwd), *args]
+
+
+def run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(git_command(cwd, *args), capture_output=True, text=True, errors="replace", timeout=GIT_TIMEOUT)
+
+
+def run_git_capped(cwd: Path, *args: str, limit: int) -> tuple[str, bool]:
+    """git's output up to limit characters, and whether there was more: git is killed at the cap, so a huge diff or
+    file list is never read whole. Raises subprocess.TimeoutExpired past GIT_TIMEOUT seconds."""
+    command = git_command(cwd, *args)
+    deadline = time.monotonic() + GIT_TIMEOUT
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    text = ""
+    # select() on a pipe, not a blocking read: a git that stops writing cannot hold the request past the deadline.
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc, \
+            selectors.DefaultSelector() as selector:
+        selector.register(proc.stdout, selectors.EVENT_READ)
+        try:
+            while len(text) <= limit:
+                left = deadline - time.monotonic()
+                if left <= 0 or not selector.select(left):
+                    raise subprocess.TimeoutExpired(command, GIT_TIMEOUT)
+                chunk = os.read(proc.stdout.fileno(), 65536)
+                if not chunk:
+                    text += decoder.decode(b"", final=True)
+                    break
+                text += decoder.decode(chunk)
+        finally:
+            proc.kill()
+    return text[:limit], len(text) > limit
 
 
 def is_git_repo(cwd: Path) -> bool:
@@ -321,14 +356,13 @@ def is_git_repo(cwd: Path) -> bool:
     return result.returncode == 0 and result.stdout.strip() == "true"
 
 
-def git_diff(cwd: Path, path: Path) -> str:
-    """The file's changes against HEAD (or the index before the first commit); all of it when untracked."""
+def git_diff(cwd: Path, path: Path) -> tuple[str, bool]:
+    """The file's changes against HEAD (or the index before the first commit), all of it when untracked, up to
+    MAX_DIFF characters; and whether it was cut."""
     if run_git(cwd, "ls-files", "--error-unmatch", "--", str(path)).returncode != 0:
         if not path.exists():
             raise FileNotFoundError(path)
         # Exit code 1 only means the files differ.
-        diff = run_git(cwd, *GIT_DIFF, "--no-index", "--", "/dev/null", str(path)).stdout
-    else:
-        result = run_git(cwd, *GIT_DIFF, "HEAD", "--", str(path))
-        diff = result.stdout if result.returncode == 0 else run_git(cwd, *GIT_DIFF, "--", str(path)).stdout
-    return diff[:MAX_DIFF]
+        return run_git_capped(cwd, *GIT_DIFF, "--no-index", "--", "/dev/null", str(path), limit=MAX_DIFF)
+    head = ("HEAD",) if run_git(cwd, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0 else ()
+    return run_git_capped(cwd, *GIT_DIFF, *head, "--", str(path), limit=MAX_DIFF)

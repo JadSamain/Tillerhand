@@ -30,19 +30,25 @@ function Edits({ edits, why }) {
 // Mounted each time the file is opened, so the diff is fetched again: it changes as Claude works.
 function FileView({ file, cwd, git }) {
   const inside = isInside(file.path, cwd)
-  const [diff, setDiff] = useState(null) // null while loading, false if the request failed
+  const [diff, setDiff] = useState(null) // {diff, truncated}; null while loading, false if the request failed
   useEffect(() => {
     if (!git || !inside) return
     fetch(`/api/diff?cwd=${encodeURIComponent(cwd)}&path=${encodeURIComponent(file.path)}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText))))
-      .then((data) => setDiff(data.diff), () => setDiff(false))
+      .then(setDiff, () => setDiff(false))
   }, [])
 
   if (!git) return <Edits edits={file.edits} why="Not a git repository" />
   if (!inside) return <Edits edits={file.edits} why="Outside this folder" />
   if (diff === null) return <p>Loading…</p>
   if (diff === false) return <Edits edits={file.edits} why="The diff could not be loaded" />
-  return diff ? <Diff text={diff} /> : <p className="muted">No uncommitted changes.</p>
+  if (!diff.diff) return <p className="muted">No uncommitted changes.</p>
+  return (
+    <>
+      {diff.truncated && <p className="muted">This diff is too large to show in full: only its beginning is shown.</p>}
+      <Diff text={diff.diff} />
+    </>
+  )
 }
 
 export default function ChangedFiles({ files, cwd, git }) {

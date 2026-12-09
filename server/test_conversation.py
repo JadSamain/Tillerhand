@@ -1,13 +1,14 @@
 import base64
 import json
+import subprocess
 
 import pytest
 from claude_agent_sdk import AssistantMessage, SessionMessage, ResultMessage, SystemMessage, TextBlock, ToolResultBlock, ToolUseBlock, UserMessage
 from claude_agent_sdk.types import StreamEvent
 
 import conversation
-from conversation import (build_options, build_user_message, global_config_path, history_parts, is_trusted, resolve_start_mode,
-                          summarize_tool, to_events, tool_output)
+from conversation import (MAX_DIFF, build_options, build_user_message, git_diff, global_config_path, history_parts, is_trusted,
+                          resolve_start_mode, summarize_tool, to_events, tool_output)
 
 
 @pytest.fixture(autouse=True)
@@ -359,3 +360,27 @@ def test_image_limit_is_on_the_base64_length():
 def test_build_user_message_refuses(attachments):
     with pytest.raises(ValueError):
         build_user_message("hi", attachments)
+
+
+def git_init(path):
+    subprocess.run(["git", "-C", str(path), "init", "-q"], check=True)
+    return path
+
+
+def test_git_diff_of_a_huge_file_is_capped(tmp_path):
+    git_init(tmp_path)
+    (tmp_path / "big.txt").write_text("x" * (MAX_DIFF * 2))
+    text, truncated = git_diff(tmp_path, tmp_path / "big.txt")
+    assert len(text) == MAX_DIFF and truncated is True and text.startswith("diff --git")
+
+
+def test_git_diff_small_is_not_truncated(tmp_path):
+    git_init(tmp_path)
+    (tmp_path / "a.txt").write_text("hello\n")
+    text, truncated = git_diff(tmp_path, tmp_path / "a.txt")
+    assert "+hello" in text and truncated is False
+    # Before the first commit, a staged file is compared with the index.
+    subprocess.run(["git", "-C", str(tmp_path), "add", "a.txt"], check=True)
+    (tmp_path / "a.txt").write_text("bye\n")
+    text, truncated = git_diff(tmp_path, tmp_path / "a.txt")
+    assert "-hello" in text and "+bye" in text and truncated is False

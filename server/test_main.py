@@ -778,12 +778,18 @@ def test_diff_of_a_changed_file(repo):
 
 
 def test_diff_of_an_unchanged_file_is_empty(repo):
-    assert client.get("/api/diff", params={"cwd": str(repo), "path": "a.txt"}).json() == {"diff": ""}
+    assert client.get("/api/diff", params={"cwd": str(repo), "path": "a.txt"}).json() == {"diff": "", "truncated": False}
 
 
 def test_diff_of_an_untracked_file(repo):
     (repo / "b.txt").write_text("hello\n")
     assert "+hello" in client.get("/api/diff", params={"cwd": str(repo), "path": "b.txt"}).json()["diff"]
+
+
+def test_diff_of_a_huge_file_says_truncated(repo):
+    (repo / "b.txt").write_text("x" * (conversation.MAX_DIFF + 1))
+    data = client.get("/api/diff", params={"cwd": str(repo), "path": "b.txt"}).json()
+    assert len(data["diff"]) == conversation.MAX_DIFF and data["truncated"] is True
 
 
 def test_diff_of_an_unknown_file_is_404(repo):
@@ -799,6 +805,7 @@ def test_diff_refuses_paths_outside_the_folder(repo, tmp_path_factory, monkeypat
         raise AssertionError("git must not run")
 
     monkeypatch.setattr(subprocess, "run", no_git)
+    monkeypatch.setattr(subprocess, "Popen", no_git)
     for path in ["../outside.txt", "../../etc/passwd", str(outside), "link.txt", "a\x00b"]:
         assert client.get("/api/diff", params={"cwd": str(repo), "path": path}).status_code == 400, path
 
@@ -815,7 +822,9 @@ def test_diff_only_for_a_folder_open_in_a_conversation(tmp_path, fake, monkeypat
     params = {"cwd": str(tmp_path), "path": "a.txt"}
     run = subprocess.run
     calls = []
+    popen = subprocess.Popen
     monkeypatch.setattr(subprocess, "run", lambda *a, **kw: calls.append(a) or run(*a, **kw))
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: calls.append(a) or popen(*a, **kw))
     # A repository's config can run programs (clean filters) when git diff runs: never for a folder not open.
     response = client.get("/api/diff", params=params)
     assert response.status_code == 403 and calls == []

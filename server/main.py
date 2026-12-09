@@ -177,7 +177,8 @@ def diff(cwd: str | None = None, path: str | None = None):
     if not is_git_repo(root):
         raise HTTPException(400, "not a git repository")
     try:
-        return {"diff": git_diff(root, target)}
+        text, truncated = git_diff(root, target)
+        return {"diff": text, "truncated": truncated}
     except FileNotFoundError:
         raise HTTPException(404, "no such file") from None
     except subprocess.SubprocessError:
