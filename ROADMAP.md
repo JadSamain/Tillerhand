@@ -101,3 +101,17 @@ ton accord donné dans l'interface.
 - Captures d'écran, mention « non affilié à Anthropic », guide de contribution.
 - Première version publiée (tag `v0.5.0` : les tags `v0.1` à `v0.4` marquent déjà les
   étapes 1 à 4, un `v0.1.0` passerait avant eux).
+
+## Étape 6 — Finitions
+
+- « Allow for this chat » sur les cartes de permission d'outil : la règle que Claude Code
+  propose, gardée dans la session seulement ; rien n'est écrit sur le disque.
+- Autocomplétion `@fichier` à partir des fichiers du dossier de la conversation (ceux que
+  git n'ignore pas), avec un plafond.
+- Menu `/` sans commandes réservées au terminal, même avant la première réponse.
+- Changement de modèle en cours de conversation ; l'effort reste fixé au démarrage.
+- Gros diffs lus jusqu'à un plafond, avec un message quand le diff est coupé.
+- Pièces jointes affichées par leur nom quand on rouvre une conversation.
+- Une erreur de l'API affichée une seule fois.
+- Chemins longs coupés dans la liste des dossiers, l'heure reste visible.
+- Essai réel du lanceur dans la CI Linux.

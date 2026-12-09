@@ -37,21 +37,23 @@ In a conversation:
 - Warnings Claude Code prints are kept apart, in a folded "Claude Code warnings" line.
 - **History** lists the folder's past conversations; pick one to see it and continue it.
 - When Claude Code needs your approval, a card shows exactly what will happen (the command, the edit as removed and added lines, the file to write, or the tool's input) with **Allow** and **Deny**; a denial can carry a note for Claude. Nothing runs without your answer. Claude's questions get a card with their choices, and a finished plan gets **Approve, normal mode**, **Approve, accept edits** or **Keep planning**.
+- **Allow for this chat** allows the action and the same kind of action (the rule Claude Code suggests, such as `Bash(npm test:*)`, shown on the card) until the conversation ends. It lives in Claude Code's session only: nothing is saved.
 - Every parameter of a request is shown; running outside the sandbox is flagged as a warning. A request too large to show in full can only be denied, except a large file write, whose content is shown cut.
 - A request left unanswered for 10 minutes, or still pending when you press Stop or close the tab, is denied.
 - The **Mode** selector switches the conversation between Normal, Accept edits and Plan at any time. Your own permission rules still apply first: what your settings already allow or deny never shows a card.
-- **Model** and **Effort** choose them for a new conversation (Default keeps your own); they are fixed once it has a message.
+- **Model** and **Effort** choose them for a new conversation (Default keeps your own). The model can also be changed during a conversation, between replies; the effort is fixed once it has a message.
 - Under each reply: its tokens and an estimated cost (a claude.ai subscription is not billed per token).
 - **Files changed** lists the files Claude edited, with their git diff (or Claude's edits, outside a git repository).
 - **Attach**, paste or drop images (PNG, JPEG, GIF, WebP, up to 3.9 MB each, 8 MB in all) and text files to send them with a message.
 - Typing `/` lists the conversation's commands and skills: arrows to choose, Enter or Tab to complete.
+- Typing `@` lists the folder's files (those git does not ignore) to mention one; Claude Code reads the file.
 
 - Tillerhand drives your own `claude` with your own settings and sign-in. It installs nothing and never touches your credentials.
 - Each launch makes a secret key, so other accounts on this machine cannot use Tillerhand: only a browser that opened the printed link gets in, until Tillerhand stops. The key never appears on a command line.
 - Browsers send a host's cookies to all its ports: while Tillerhand runs, other services you open on 127.0.0.1 also receive the cookie that holds the key.
 - Opening a folder you have not trusted in Claude Code asks you to confirm first, like the CLI's trust dialog: a folder's settings can run hooks and pre-approve actions. Tillerhand does not record your answer.
 - If your default permission mode is `bypassPermissions` (or any mode other than default, `acceptEdits` and `plan`), Tillerhand does not honour it and starts in normal mode.
-- "Always allow" is not offered: Tillerhand never writes to your Claude Code settings.
+- "Always allow" is not offered: Tillerhand never writes to your Claude Code settings. **Allow for this chat** ends with the conversation.
 
 ## Screenshots
 
