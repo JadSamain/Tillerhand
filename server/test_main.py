@@ -180,8 +180,9 @@ def test_requests_without_the_key_are_refused(fake):
     bare = TestClient(main.app, base_url="http://localhost")
     response = bare.get("/api/projects")
     assert response.status_code == 401 and "./tillerhand" in response.text
-    with pytest.raises(WebSocketDisconnect) as closed:
-        with bare.websocket_connect(WS) as ws:
+    # Accepted, then closed: a browser sees a refused handshake as 1006, and the page could not say why.
+    with bare.websocket_connect(WS) as ws:
+        with pytest.raises(WebSocketDisconnect) as closed:
             ws.receive_json()
     assert closed.value.code == 1008 and fake.options is None
 

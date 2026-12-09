@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { addUserMessage, answerPermission, applyEvent, isTurnOver } from './events.js'
+import { closedMessage, loadError } from './launch.js'
 
 const MAX_NOTICES = 200
 
@@ -37,6 +38,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
     setStatus('connecting')
     let leaving = false
     let started = false
+    let received = false
     let ws = null
     const trust = trustedCwd === cwd
     // Claude Code's cost is a running total for the session, carried over on resume: a reply costs the difference
@@ -50,6 +52,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
         ws.send(JSON.stringify({ type: 'start', cwd, ...(trust && { trust }), ...(resumeId && { resume: resumeId }),
           ...(model && { model }), ...(effort && { effort }) }))
       ws.onmessage = ({ data }) => {
+        received = true
         const event = JSON.parse(data)
         if (event.type === 'started') {
           started = true
@@ -83,26 +86,26 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
           if (isTurnOver(event)) setStatus((s) => (s === 'busy' ? 'idle' : s))
         }
       }
-      ws.onclose = () => {
+      ws.onclose = ({ code }) => {
         if (leaving) return
         setStatus('closed')
-        fail(started ? 'Connection to Claude Code closed. Start a new chat to continue.' : 'This folder could not be opened.')
+        fail(closedMessage(code, received, started))
       }
     }
 
     if (resumeId) {
       fetch(`/api/sessions/${encodeURIComponent(resumeId)}?cwd=${encodeURIComponent(cwd)}`)
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText))))
+        .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
         .then(
           (history) => {
             if (leaving) return
             setMessages(history)
             open()
           },
-          () => {
+          (status) => {
             if (leaving) return
             setStatus('closed')
-            fail('This conversation could not be loaded.')
+            fail(loadError(status, 'This conversation could not be loaded.'))
           },
         )
     } else {

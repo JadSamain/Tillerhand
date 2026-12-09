@@ -103,6 +103,10 @@ class RequireLaunchKey:
                 return await response(scope, receive, send)
             if not is_launch_key(HTTPConnection(scope).cookies.get(name, "")):
                 if scope["type"] == "websocket":
+                    # Accepted, then closed: a browser sees a refused handshake as 1006, so a tab from an earlier
+                    # launch could not tell the user why. Nothing is read or run before the close.
+                    await receive()
+                    await send({"type": "websocket.accept"})
                     return await send({"type": "websocket.close", "code": 1008})
                 page = "<p>Open Tillerhand with the link <code>./tillerhand</code> printed in your terminal.</p>"
                 response = HTMLResponse(page, status_code=401)

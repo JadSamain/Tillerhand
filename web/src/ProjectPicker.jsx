@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { loadError } from './launch.js'
 
 const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
 
@@ -12,11 +13,12 @@ export function lastUsed(ms) {
 export default function ProjectPicker({ onPick }) {
   const [projects, setProjects] = useState([])
   const [path, setPath] = useState('')
+  const [error, setError] = useState(null)
 
   useEffect(() => {
     fetch('/api/projects')
-      .then((r) => (r.ok ? r.json() : []))
-      .then(setProjects, () => setProjects([]))
+      .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+      .then(setProjects, (status) => setError(loadError(status, null)))
   }, [])
 
   return (
@@ -31,6 +33,7 @@ export default function ProjectPicker({ onPick }) {
         />
         <button disabled={!path.trim()}>Open</button>
       </form>
+      {error && <p className="error">{error}</p>}
       {projects.length > 0 && (
         <ul>
           {projects.map((p) => (
