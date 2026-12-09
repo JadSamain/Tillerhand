@@ -13,7 +13,9 @@ from starlette.websockets import WebSocketDisconnect
 import conversation
 import main
 
-client = TestClient(main.app, base_url="http://localhost")
+KEY = "k" * 64
+# TestClient's server port is 80: the launch key's cookie is tillerhand_80. websocket_connect sends it too.
+client = TestClient(main.app, base_url="http://localhost", cookies={"tillerhand_80": KEY})
 # websocket_connect ignores base_url (it joins onto ws://testserver), so give it an allowed host.
 WS = "ws://localhost/api/ws"
 
@@ -146,6 +148,11 @@ def fake(monkeypatch, config_dir):
     return fake
 
 
+@pytest.fixture(autouse=True)
+def launch_key(monkeypatch):
+    monkeypatch.setattr(main, "LAUNCH_KEY", KEY)
+
+
 def info(**kw):
     return SDKSessionInfo(session_id="x", summary="", **kw)
 
@@ -165,6 +172,51 @@ def test_refuses_foreign_origin_on_websocket():
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect(WS, headers={"origin": "http://evil.test"}) as ws:
             ws.receive_json()
+
+
+def test_requests_without_the_key_are_refused(fake):
+    bare = TestClient(main.app, base_url="http://localhost")
+    response = bare.get("/api/projects")
+    assert response.status_code == 401 and "./tillerhand" in response.text
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with bare.websocket_connect(WS) as ws:
+            ws.receive_json()
+    assert closed.value.code == 1008 and fake.options is None
+
+
+def test_token_link_sets_the_cookie_and_hides_the_key():
+    response = TestClient(main.app, base_url="http://localhost").get(f"/?token={KEY}", follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"] == "/"
+    cookie = response.headers["set-cookie"]
+    assert f"tillerhand_80={KEY}" in cookie and "HttpOnly" in cookie and "Path=/" in cookie
+    assert "samesite=strict" in cookie.lower()
+
+
+def test_wrong_key_or_wrong_path_is_refused():
+    bare = TestClient(main.app, base_url="http://localhost")
+    response = bare.get("/?token=" + "0" * 64, follow_redirects=False)
+    assert response.status_code == 401 and "set-cookie" not in response.headers
+    response = bare.get(f"/api/projects?token={KEY}", follow_redirects=False)
+    assert response.status_code == 401 and "set-cookie" not in response.headers
+    assert bare.get("/?token=é", follow_redirects=False).status_code == 401
+
+
+def test_cookie_of_another_port_or_launch_is_refused(fake):
+    other = TestClient(main.app, base_url="http://localhost", cookies={"tillerhand_8788": KEY})
+    assert other.get("/api/projects").status_code == 401
+    earlier = TestClient(main.app, base_url="http://localhost", cookies={"tillerhand_80": "0" * 64})
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with earlier.websocket_connect(WS) as ws:
+            ws.receive_json()
+    assert closed.value.code == 1008 and fake.options is None
+
+
+def test_cookie_lets_requests_through(tmp_path, fake, monkeypatch):
+    monkeypatch.setattr(main, "list_sessions", lambda: [])
+    assert client.get("/api/projects").status_code == 200
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)})
+        assert ws.receive_json()["type"] == "started"
 
 
 def test_full_turn_streams_events(tmp_path, fake):

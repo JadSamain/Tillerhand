@@ -1,5 +1,7 @@
 import asyncio
 import json
+import os
+import secrets
 import shutil
 import subprocess
 import uuid
@@ -11,10 +13,11 @@ from urllib.parse import urlsplit
 import anyio
 from claude_agent_sdk import ClaudeSDKClient, get_session_messages, list_sessions
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketState
 
 from conversation import (ALLOWED_MODES, EFFORTS, MODELS, build_options, build_user_message, command_names, git_diff,
@@ -27,6 +30,8 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
 # Folders with a started conversation now, and how many. /api/diff runs git, and a repository's config can make git
 # run programs (clean filters): only in a folder the user opened, and so trusted, where Claude Code runs git anyway.
 OPEN_FOLDERS: Counter[Path] = Counter()
+# ./tillerhand passes the launch key in the environment, never on a command line where `ps` would show it.
+LAUNCH_KEY = os.environ.get("TILLERHAND_TOKEN") or secrets.token_hex(32)
 
 
 @asynccontextmanager
@@ -35,6 +40,8 @@ async def lifespan(_app):
     CLAUDE_PATH = shutil.which("claude")
     if CLAUDE_PATH is None:
         raise RuntimeError("claude not found in PATH. Install Claude Code first.")
+    if not os.environ.get("TILLERHAND_TOKEN"):
+        print(f"Tillerhand: open /?token={LAUNCH_KEY} on this server's address", flush=True)
     yield
 
 
@@ -57,7 +64,41 @@ class SameOriginOnly:
         await self.app(scope, receive, send)
 
 
+def cookie_name(port: int) -> str:
+    return f"tillerhand_{port}"  # one per port: two Tillerhands in the same browser keep their own
+
+
+def is_launch_key(value: str) -> bool:
+    return secrets.compare_digest(value.encode(), LAUNCH_KEY.encode())
+
+
+class RequireLaunchKey:
+    """Other accounts on this machine can reach 127.0.0.1 too: only the browser given this launch's key gets in."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket"):
+            connection, name = HTTPConnection(scope), cookie_name(scope["server"][1])
+            token = connection.query_params.get("token", "") if scope["type"] == "http" and scope["method"] == "GET" else ""
+            if scope["path"] == "/" and is_launch_key(token):
+                # Trade the key for a cookie and drop it from the address bar and history.
+                response = RedirectResponse("/", status_code=303)
+                response.set_cookie(name, LAUNCH_KEY, httponly=True, samesite="strict")
+                return await response(scope, receive, send)
+            if not is_launch_key(connection.cookies.get(name, "")):
+                if scope["type"] == "websocket":
+                    return await send({"type": "websocket.close", "code": 1008})
+                page = "<p>Open Tillerhand with the link <code>./tillerhand</code> printed in your terminal.</p>"
+                response = HTMLResponse(page, status_code=401)
+                return await response(scope, receive, send)
+        await self.app(scope, receive, send)
+
+
 app = FastAPI(lifespan=lifespan)
+# The last middleware added runs first: host, then origin, then the launch key.
+app.add_middleware(RequireLaunchKey)
 app.add_middleware(SameOriginOnly)
 # Blocks DNS rebinding: only local host names may reach the server.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
