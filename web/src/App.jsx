@@ -18,9 +18,10 @@ export default function App() {
   const [panel, setPanel] = useState(null) // 'history' or 'files', shown in place of the thread
   const [model, setModel] = useState(() => localStorage.getItem(STORED_MODEL) ?? '')
   const [effort, setEffort] = useState(() => localStorage.getItem(STORED_EFFORT) ?? '')
-  const { status, messages, notices, info, commands, files: folderFiles, refused, untrusted, send, stop, mode, answer, setMode, restart, trustAndOpen } =
+  const { status, messages, notices, info, commands, files: folderFiles, refused, untrusted, send, stop, mode, answer, setMode,
+    model: currentModel, setModel: changeModel, restart, trustAndOpen } =
     useConversation(cwd, resumeId, { model, effort })
-  // Fixed once the conversation has a message: the selectors then show what it was started with.
+  // Fixed once the conversation has a message: the selector then shows what it was started with.
   const locked = messages.length > 0
   const lockedTitle = locked ? 'Start a new chat to change' : undefined
   const files = changedFiles(messages)
@@ -105,9 +106,10 @@ export default function App() {
             </select>
           </label>
         )}
-        <label className="mode" title={lockedTitle}>
+        <label className="mode" title={status === 'busy' ? 'Wait for the reply to finish' : undefined}>
           Model{' '}
-          <select value={locked ? info?.model ?? '' : model} disabled={locked} onChange={choice(STORED_MODEL, setModel)}>
+          <select value={info ? currentModel ?? '' : model} disabled={status !== 'idle'}
+            onChange={(e) => { choice(STORED_MODEL, setModel)(e); changeModel(e.target.value || null) }}>
             <option value="">Default</option>
             <option value="opus">Opus</option>
             <option value="sonnet">Sonnet</option>

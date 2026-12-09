@@ -46,6 +46,7 @@ class FakeClient:
         self.interrupt_blocks = False
         self.release_after = 1  # interrupt() releases a blocking turn from this many calls on
         self.modes = []
+        self.models = []
         self.permission_calls = []  # [(tool, input)]: the turn asks can_use_tool for each before its result
         self.mode_blocks = False
         self.permission_results = []
@@ -115,6 +116,9 @@ class FakeClient:
 
     async def disconnect(self):
         self.disconnected = True
+
+    async def set_model(self, model=None):
+        self.models.append(model)
 
     async def set_permission_mode(self, mode):
         self.modes.append(mode)
@@ -667,6 +671,53 @@ def test_mode_change(tmp_path, fake):
             error = ws.receive_json()
             assert error["type"] == "error" and error["ends_turn"] is False
     assert fake.modes == ["acceptEdits"]
+
+
+def test_model_change_calls_set_model(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+        ws.send_json({"type": "model", "model": "sonnet"})
+        assert ws.receive_json() == {"type": "model_changed", "model": "sonnet"}
+    assert fake.models == ["sonnet"]
+
+
+def test_model_change_to_default_sends_none(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path), "model": "opus"}); ws.receive_json()
+        ws.send_json({"type": "model", "model": None})
+        assert ws.receive_json() == {"type": "model_changed", "model": None}
+    assert fake.models == [None]
+
+
+def test_model_change_refuses_unknown_model(tmp_path, fake):
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+        for bad in ["gpt", ["opus"], 3]:
+            ws.send_json({"type": "model", "model": bad})
+            error = ws.receive_json()
+            assert error["type"] == "error" and error["ends_turn"] is False
+    assert fake.models == []
+
+
+def test_model_change_refused_while_a_reply_runs(tmp_path, fake):
+    fake.blocking = True
+    with client.websocket_connect(WS) as ws:
+        start_turn(ws, tmp_path)
+        ws.send_json({"type": "model", "model": "haiku"})
+        assert ws.receive_json() == {"type": "error", "message": "a reply is already running", "ends_turn": False}
+        ws.send_json({"type": "stop"})
+        assert ws.receive_json()["type"] == "result"
+    assert fake.models == []
+
+
+def test_model_change_failure_is_reported(tmp_path, fake):
+    async def broken(model=None):
+        raise RuntimeError("no such model")
+    fake.set_model = broken
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+        ws.send_json({"type": "model", "model": "opus"})
+        assert ws.receive_json()["message"] == "could not change model: no such model"
 
 
 def test_stop_denies_pending_request(tmp_path, fake):

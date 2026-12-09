@@ -19,7 +19,8 @@ function savedTerminalCommands() {
 
 // One WebSocket per conversation; the UI only knows the JSON event protocol, never SDK types.
 // With resumeId, the past conversation is loaded first, then continued. model and effort ('' = the user's default)
-// are fixed for the conversation: changing one starts it again.
+// are what a conversation starts with; effort is then fixed (changing it starts it again), the model is changed
+// with setModel.
 export function useConversation(cwd, resumeId, { model, effort } = {}) {
   const [status, setStatus] = useState('closed')
   const [messages, setMessages] = useState([])
@@ -31,6 +32,10 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
   const [refused, setRefused] = useState(null)
   const sent = useRef(null)
   const [mode, setModeState] = useState(null)
+  const [currentModel, setCurrentModel] = useState(null) // null: the user's default
+  // Read when the socket opens, so choosing a model never restarts the conversation.
+  const startModel = useRef(model)
+  startModel.current = model
   const [attempt, setAttempt] = useState(0)
   const [untrusted, setUntrusted] = useState(null)
   // The folder the user agreed to trust in Tillerhand; never saved, like nothing is written to Claude Code's config.
@@ -49,6 +54,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
     setFiles([])
     setRefused(null)
     setModeState(null)
+    setCurrentModel(null)
     setUntrusted(null)
     setStatus('connecting')
     let leaving = false
@@ -65,7 +71,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
       socket.current = ws
       ws.onopen = () =>
         ws.send(JSON.stringify({ type: 'start', cwd, ...(trust && { trust }), ...(resumeId && { resume: resumeId }),
-          ...(model && { model }), ...(effort && { effort }) }))
+          ...(startModel.current && { model: startModel.current }), ...(effort && { effort }) }))
       ws.onmessage = ({ data }) => {
         received = true
         const event = JSON.parse(data)
@@ -75,6 +81,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
           // ready's list replaces it with the first reply
           setCommands(withoutTerminal(event.slash_commands ?? [], savedTerminalCommands()))
           setModeState(event.permission_mode)
+          setCurrentModel(event.model ?? null)
           setStatus('idle')
           fetch(`/api/files?cwd=${encodeURIComponent(event.cwd)}`)
             .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
@@ -84,6 +91,8 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
           localStorage.setItem(STORED_TERMINAL, JSON.stringify(event.terminal_commands ?? []))
         } else if (event.type === 'mode_changed') {
           setModeState(event.permission_mode)
+        } else if (event.type === 'model_changed') {
+          setCurrentModel(event.model ?? null)
         } else if (event.type === 'untrusted') {
           leaving = true // the server closes the socket next; that is expected
           setUntrusted(event.cwd)
@@ -135,7 +144,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
       leaving = true
       ws?.close()
     }
-  }, [cwd, resumeId, attempt, trustedCwd, model, effort])
+  }, [cwd, resumeId, attempt, trustedCwd, effort])
 
   // attachments: from readAttachment in attachments.js.
   function send(text, attachments = []) {
@@ -165,8 +174,15 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
     if (isOpen()) socket.current.send(JSON.stringify({ type: 'mode', permission_mode: permissionMode }))
   }
 
+  // Like the mode, the selector follows the server: the model changes only when model_changed comes back.
+  // newModel: 'opus', 'sonnet', 'haiku', or null for the user's default.
+  function setModel(newModel) {
+    if (isOpen()) socket.current.send(JSON.stringify({ type: 'model', model: newModel }))
+  }
+
   return {
     status, messages, notices, info, commands, files, refused, untrusted, send, stop, mode, answer, setMode,
+    model: currentModel, setModel,
     restart: () => setAttempt((a) => a + 1),
     trustAndOpen: () => setTrustedCwd(cwd),
   }

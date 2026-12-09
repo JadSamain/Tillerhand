@@ -348,6 +348,13 @@ async def conversation(ws: WebSocket):
             except Exception as exc:
                 await send_error(ws, f"could not change mode: {exc}")
 
+        async def change_model(new_model: str | None):
+            try:
+                await client.set_model(new_model)
+            except Exception as exc:
+                return await send_error(ws, f"could not change model: {exc}")
+            await send(ws, {"type": "model_changed", "model": new_model})
+
         broker = PermissionBroker(send=lambda event: send(ws, event), set_mode=set_mode)
         client = make_client(build_options(cwd=str(cwd), claude_path=CLAUDE_PATH, permission_mode=mode, resume=resume,
                                            on_stderr=on_stderr, can_use_tool=broker.can_use_tool, model=model, effort=effort))
@@ -398,6 +405,15 @@ async def conversation(ws: WebSocket):
                     continue
                 # In its own task, like Stop: Claude Code may take a while to answer.
                 tasks.add(asyncio.create_task(change_mode(new_mode)))
+                continue
+            if message.get("type") == "model":
+                new_model = message.get("model")  # None: the user's default
+                if new_model is not None and new_model not in MODELS:
+                    await send_error(ws, f"model must be one of {', '.join(MODELS)}, or null")
+                elif running:
+                    await send_error(ws, "a reply is already running")
+                else:
+                    tasks.add(asyncio.create_task(change_model(new_model)))
                 continue
             if message.get("type") != "message":
                 await send_error(ws, f"unknown message type: {message.get('type')}")
