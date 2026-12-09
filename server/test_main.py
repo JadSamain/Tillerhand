@@ -835,6 +835,18 @@ def test_diff_only_for_a_folder_open_in_a_conversation(tmp_path, fake, monkeypat
     assert client.get("/api/diff", params=params).status_code == 403
 
 
+def test_files_endpoint_needs_an_open_folder(tmp_path, fake):
+    make_repo(tmp_path)
+    params = {"cwd": str(tmp_path)}
+    assert client.get("/api/files", params=params).status_code == 403
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)})
+        ws.receive_json()
+        assert client.get("/api/files", params=params).json() == {"files": ["a.txt"], "truncated": False}
+    assert client.get("/api/files", params=params).status_code == 403
+    assert client.get("/api/files", params={"cwd": "relative"}).status_code == 400
+
+
 def test_diff_outside_git_is_400(tmp_path, monkeypatch):
     open_folder(monkeypatch, tmp_path)
     (tmp_path / "a.txt").write_text("one\n")

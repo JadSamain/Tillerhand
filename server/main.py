@@ -21,13 +21,14 @@ from starlette.requests import HTTPConnection
 from starlette.websockets import WebSocketState
 
 from conversation import (ALLOWED_MODES, EFFORTS, MODELS, build_options, build_user_message, command_names, git_diff,
-                          global_config_path, history_parts, is_git_repo, is_trusted, resolve_start_mode, to_events, user_config_dir)
+                          global_config_path, history_parts, is_git_repo, is_trusted, list_files, resolve_start_mode, to_events,
+                          user_config_dir)
 from permissions import PermissionBroker
 
 CLAUDE_PATH: str | None = None
 make_client = ClaudeSDKClient
 STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
-# Folders with a started conversation now, and how many. /api/diff runs git, and a repository's config can make git
+# Folders with a started conversation now, and how many. /api/diff and /api/files run git, and a repository's config can make git
 # run programs (clean filters): only in a folder the user opened, and so trusted, where Claude Code runs git anyway.
 OPEN_FOLDERS: Counter[Path] = Counter()
 # ./tillerhand passes the launch key in the environment, never on a command line where `ps` would show it. Taken out
@@ -160,11 +161,27 @@ def session(session_id: str, cwd: str | None = None):
     return history_parts(messages)
 
 
-@app.get("/api/diff")
-def diff(cwd: str | None = None, path: str | None = None):
+def require_open_folder(cwd: str | None) -> Path:
     root = require_folder(cwd)
     if not OPEN_FOLDERS[root]:
         raise HTTPException(403, "open this folder in a conversation first")
+    return root
+
+
+@app.get("/api/files")
+def files(cwd: str | None = None):
+    """The folder's files, for @ mentions. A plain def: FastAPI runs it in a thread, so git never blocks the loop."""
+    root = require_open_folder(cwd)
+    try:
+        found, truncated = list_files(root)
+    except subprocess.SubprocessError:
+        raise HTTPException(500, "git failed") from None
+    return {"files": found, "truncated": truncated}
+
+
+@app.get("/api/diff")
+def diff(cwd: str | None = None, path: str | None = None):
+    root = require_open_folder(cwd)
     try:
         target = (root / (path or "")).resolve()  # an absolute path replaces root; symlinks are followed
     except (OSError, ValueError):
@@ -340,11 +357,12 @@ async def conversation(ws: WebSocket):
             await client.connect()
         except Exception as exc:
             return await refuse(ws, str(exc) or type(exc).__name__, 1011)
+        # Open before started is sent: the browser asks /api/files as soon as it gets it.
+        OPEN_FOLDERS[cwd] += 1
+        opened = cwd
         await send(ws, {"type": "started", "cwd": str(cwd), "permission_mode": mode, "ignored_setting": ignored,
                         "model": model, "effort": effort, "git": await asyncio.to_thread(is_git_repo, cwd),
                         "slash_commands": command_names(await client.get_server_info())})
-        OPEN_FOLDERS[cwd] += 1
-        opened = cwd
         state = {"turn": None}  # the reply running now, if any: from the user's message or started by Claude Code
         tasks.add(asyncio.create_task(read_replies(ws, client, state)))
 

@@ -366,3 +366,28 @@ def git_diff(cwd: Path, path: Path) -> tuple[str, bool]:
         return run_git_capped(cwd, *GIT_DIFF, "--no-index", "--", "/dev/null", str(path), limit=MAX_DIFF)
     head = ("HEAD",) if run_git(cwd, "rev-parse", "--verify", "--quiet", "HEAD").returncode == 0 else ()
     return run_git_capped(cwd, *GIT_DIFF, *head, "--", str(path), limit=MAX_DIFF)
+
+
+MAX_FILES = 5000
+MAX_DEPTH = 8
+
+
+def list_files(root: Path, limit: int = MAX_FILES) -> tuple[list[str], bool]:
+    """The folder's files for @ mentions, relative and sorted, and whether there were more than limit. In a git
+    repository, what git tracks or would track (.gitignore respected); elsewhere a walk that skips hidden files,
+    hidden folders and node_modules."""
+    if is_git_repo(root):
+        # Paths are rarely over 256 characters: the cap keeps git from listing a huge untracked tree whole.
+        text, capped = run_git_capped(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                                      limit=limit * 256)
+        names = text.split("\0")
+        names = sorted(set(names[:-1] if capped else names) - {""})  # a cut last name is dropped
+        return names[:limit], capped or len(names) > limit
+    found = []
+    for folder, dirs, files in os.walk(root):  # symlinks to folders are not followed
+        depth = len(Path(folder).relative_to(root).parts)
+        dirs[:] = [] if depth >= MAX_DEPTH else [d for d in dirs if not d.startswith(".") and d != "node_modules"]
+        found += [(Path(folder) / f).relative_to(root).as_posix() for f in files if not f.startswith(".")]
+        if len(found) > limit:
+            break
+    return sorted(found[:limit]), len(found) > limit

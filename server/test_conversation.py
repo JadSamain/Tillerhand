@@ -8,7 +8,7 @@ from claude_agent_sdk.types import StreamEvent
 
 import conversation
 from conversation import (MAX_DIFF, build_options, build_user_message, git_diff, global_config_path, history_parts, is_trusted,
-                          resolve_start_mode, summarize_tool, to_events, tool_output)
+                          list_files, resolve_start_mode, summarize_tool, to_events, tool_output)
 
 
 @pytest.fixture(autouse=True)
@@ -384,3 +384,29 @@ def test_git_diff_small_is_not_truncated(tmp_path):
     (tmp_path / "a.txt").write_text("bye\n")
     text, truncated = git_diff(tmp_path, tmp_path / "a.txt")
     assert "-hello" in text and "+bye" in text and truncated is False
+
+
+def test_list_files_git_respects_gitignore(tmp_path):
+    git_init(tmp_path)
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "build").mkdir()
+    for name, text in [("a.py", ""), ("sub/b.py", ""), (".gitignore", "secret.env\nbuild/\n"), ("secret.env", "x"),
+                       ("build/x", "")]:
+        (tmp_path / name).write_text(text)
+    assert list_files(tmp_path) == ([".gitignore", "a.py", "sub/b.py"], False)
+    assert list_files(tmp_path, limit=2) == ([".gitignore", "a.py"], True)
+
+
+def test_list_files_without_git_skips_hidden_and_caps(tmp_path):
+    for folder in [".hidden", "node_modules", "src"]:
+        (tmp_path / folder).mkdir()
+    (tmp_path / ".hidden" / "x").write_text("")
+    (tmp_path / "node_modules" / "y").write_text("")
+    (tmp_path / ".env").write_text("")
+    for i in range(30):
+        (tmp_path / ("src" if i % 2 else ".") / f"f{i}.txt").write_text("")
+    files, truncated = list_files(tmp_path, limit=10)
+    assert len(files) == 10 and truncated and files == sorted(files)
+    assert not any(f.startswith((".", "node_modules/")) for f in files)
+    files, truncated = list_files(tmp_path)
+    assert len(files) == 30 and not truncated and "src/f1.txt" in files

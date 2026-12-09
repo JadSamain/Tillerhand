@@ -13,6 +13,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
   const [notices, setNotices] = useState([])
   const [info, setInfo] = useState(null)
   const [commands, setCommands] = useState([])
+  const [files, setFiles] = useState([]) // the folder's files, for @ mentions
   // The message the server refused, given back to the composer to fix.
   const [refused, setRefused] = useState(null)
   const sent = useRef(null)
@@ -32,6 +33,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
     setNotices([])
     setInfo(null)
     setCommands([])
+    setFiles([])
     setRefused(null)
     setModeState(null)
     setUntrusted(null)
@@ -60,6 +62,9 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
           setCommands(event.slash_commands ?? []) // ready's list replaces it with the first reply
           setModeState(event.permission_mode)
           setStatus('idle')
+          fetch(`/api/files?cwd=${encodeURIComponent(event.cwd)}`)
+            .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+            .then((data) => { if (!leaving) setFiles(data.files) }, () => {}) // no list: no @ menu
         } else if (event.type === 'ready') {
           setCommands(event.slash_commands ?? [])
         } else if (event.type === 'mode_changed') {
@@ -146,7 +151,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
   }
 
   return {
-    status, messages, notices, info, commands, refused, untrusted, send, stop, mode, answer, setMode,
+    status, messages, notices, info, commands, files, refused, untrusted, send, stop, mode, answer, setMode,
     restart: () => setAttempt((a) => a + 1),
     trustAndOpen: () => setTrustedCwd(cwd),
   }
