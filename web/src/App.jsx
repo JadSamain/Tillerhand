@@ -108,8 +108,13 @@ export default function App() {
         )}
         <label className="mode" title={status === 'busy' ? 'Wait for the reply to finish' : undefined}>
           Model{' '}
-          <select value={info ? currentModel ?? '' : model} disabled={status !== 'idle'}
-            onChange={(e) => { choice(STORED_MODEL, setModel)(e); changeModel(e.target.value || null) }}>
+          <select value={status === 'idle' ? currentModel ?? '' : model} disabled={status === 'busy' || status === 'connecting'}
+            onChange={(e) => {
+              choice(STORED_MODEL, setModel)(e)
+              // A conversation that failed to open starts again with the new model.
+              if (status === 'idle') changeModel(e.target.value || null)
+              else restart()
+            }}>
             <option value="">Default</option>
             <option value="opus">Opus</option>
             <option value="sonnet">Sonnet</option>

@@ -23,6 +23,7 @@ export default function Composer({ onSend, onStop, busy, disabled, commands = []
   useEffect(() => {
     if (!restore) return
     setInput(restore.text)
+    setCaret(restore.text.length) // the caret of the sent text would reopen a menu inside it
     setFiles(restore.attachments)
   }, [restore])
 

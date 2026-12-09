@@ -29,7 +29,8 @@ printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/claude"
 chmod +x "$tmp/bin/claude"
 
 set -m  # the launcher gets its own process group, so cleanup can stop all of it
-PATH="$tmp/bin:$PATH" TILLERHAND_NO_BROWSER=1 TILLERHAND_PORT=$port ./tillerhand >"$out" 2>&1 &
+# TMPDIR: the launcher's key file goes under $tmp, removed by cleanup (its own remover is killed with it).
+TMPDIR="$tmp" PATH="$tmp/bin:$PATH" TILLERHAND_NO_BROWSER=1 TILLERHAND_PORT=$port ./tillerhand >"$out" 2>&1 &
 server=$!
 set +m
 
@@ -43,14 +44,14 @@ for _ in $(seq 60); do
 done
 [ -n "$link" ] || fail "the server did not answer within 60 s"
 
-code="$(curl -s -o /dev/null -w '%{http_code}' "$base/api/projects")"
+code="$(curl -s -o /dev/null -w '%{http_code}' "$base/api/projects" || true)"
 [ "$code" = 401 ] || fail "/api/projects without the key answered $code, not 401"
 
-code="$(curl -s -o /dev/null -D "$tmp/headers" -c "$tmp/cookies" -w '%{http_code}' "$link")"
+code="$(curl -s -o /dev/null -D "$tmp/headers" -c "$tmp/cookies" -w '%{http_code}' "$link" || true)"
 [ "$code" = 200 ] || fail "the printed link answered $code, not 200"
 grep -qi "^set-cookie: tillerhand_$port=" "$tmp/headers" || fail "the printed link set no tillerhand_$port cookie"
 
-code="$(curl -s -o /dev/null -b "$tmp/cookies" -w '%{http_code}' "$base/api/projects")"
+code="$(curl -s -o /dev/null -b "$tmp/cookies" -w '%{http_code}' "$base/api/projects" || true)"
 [ "$code" = 200 ] || fail "/api/projects with the cookie answered $code, not 200"
 
 echo "launcher check passed"

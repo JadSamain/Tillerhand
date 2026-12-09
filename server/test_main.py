@@ -49,6 +49,7 @@ class FakeClient:
         self.models = []
         self.permission_calls = []  # [(tool, input)]: the turn asks can_use_tool for each before its result
         self.mode_blocks = False
+        self.model_blocks = False  # set_model never returns, like a CLI slow to answer
         self.permission_results = []
         self.unprompted = []  # what Claude Code sends on its own after a turn, as when a background command ends
         self.exits = False  # Claude Code exits after the first turn
@@ -119,6 +120,8 @@ class FakeClient:
 
     async def set_model(self, model=None):
         self.models.append(model)
+        if self.model_blocks:
+            await asyncio.Event().wait()
 
     async def set_permission_mode(self, mode):
         self.modes.append(mode)
@@ -681,6 +684,17 @@ def test_model_change_calls_set_model(tmp_path, fake):
     assert fake.models == ["sonnet"]
 
 
+def test_message_refused_while_the_model_changes(tmp_path, fake):
+    fake.model_blocks = True
+    with client.websocket_connect(WS) as ws:
+        ws.send_json({"type": "start", "cwd": str(tmp_path)}); ws.receive_json()
+        ws.send_json({"type": "model", "model": "sonnet"})
+        ws.send_json({"type": "message", "text": "hi"})
+        error = ws.receive_json()
+        assert error["type"] == "error" and error["refused_message"] is True and "model" in error["message"]
+    assert fake.queries == []
+
+
 def test_model_change_to_default_sends_none(tmp_path, fake):
     with client.websocket_connect(WS) as ws:
         ws.send_json({"type": "start", "cwd": str(tmp_path), "model": "opus"}); ws.receive_json()
@@ -886,10 +900,17 @@ def test_diff_only_for_a_folder_open_in_a_conversation(tmp_path, fake, monkeypat
     assert client.get("/api/diff", params=params).status_code == 403
 
 
-def test_files_endpoint_needs_an_open_folder(tmp_path, fake):
+def test_files_endpoint_needs_an_open_folder(tmp_path, fake, monkeypatch):
     make_repo(tmp_path)
     params = {"cwd": str(tmp_path)}
-    assert client.get("/api/files", params=params).status_code == 403
+
+    def no_git(*args, **kw):
+        raise AssertionError("git must not run")
+
+    with monkeypatch.context() as m:
+        m.setattr(subprocess, "run", no_git)
+        m.setattr(subprocess, "Popen", no_git)
+        assert client.get("/api/files", params=params).status_code == 403
     with client.websocket_connect(WS) as ws:
         ws.send_json({"type": "start", "cwd": str(tmp_path)})
         ws.receive_json()

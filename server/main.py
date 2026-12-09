@@ -370,7 +370,7 @@ async def conversation(ws: WebSocket):
         await send(ws, {"type": "started", "cwd": str(cwd), "permission_mode": mode, "ignored_setting": ignored,
                         "model": model, "effort": effort, "git": await asyncio.to_thread(is_git_repo, cwd),
                         "slash_commands": command_names(await client.get_server_info())})
-        state = {"turn": None}  # the reply running now, if any: from the user's message or started by Claude Code
+        state = {"turn": None, "model_change": None}  # the reply running now, if any: from the user's message or started by Claude Code
         tasks.add(asyncio.create_task(read_replies(ws, client, state)))
 
         # This coroutine keeps reading the browser while a turn runs, so Stop and a closed tab are seen at once.
@@ -413,13 +413,18 @@ async def conversation(ws: WebSocket):
                 elif running:
                     await send_error(ws, "a reply is already running")
                 else:
-                    tasks.add(asyncio.create_task(change_model(new_model)))
+                    state["model_change"] = asyncio.create_task(change_model(new_model))
+                    tasks.add(state["model_change"])
                 continue
             if message.get("type") != "message":
                 await send_error(ws, f"unknown message type: {message.get('type')}")
                 continue
             if running:
                 await send_error(ws, "a reply is already running")
+                continue
+            if state["model_change"] and not state["model_change"].done():
+                # Sent with the change in flight, the message could get either model.
+                await send_error(ws, "the model is still changing: send again in a moment", refused_message=True)
                 continue
             text, attachments = message.get("text"), message.get("attachments")
             # With attachments the text may be empty.

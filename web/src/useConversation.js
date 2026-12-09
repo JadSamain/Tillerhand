@@ -66,6 +66,14 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
     // from the previous result. A resumed conversation's earlier total is unknown, so its first reply shows no cost.
     let lastTotal = resumeId ? null : 0
 
+    // The folder's files, for @ mentions; on failure the list stays as it was (none at first: no @ menu).
+    let openedCwd = cwd // the server's resolved path, once started
+    function loadFiles() {
+      fetch(`/api/files?cwd=${encodeURIComponent(openedCwd)}`)
+        .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+        .then((data) => { if (!leaving) setFiles(data.files) }, () => {})
+    }
+
     function open() {
       ws = new WebSocket(`ws://${location.host}/api/ws`)
       socket.current = ws
@@ -83,9 +91,8 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
           setModeState(event.permission_mode)
           setCurrentModel(event.model ?? null)
           setStatus('idle')
-          fetch(`/api/files?cwd=${encodeURIComponent(event.cwd)}`)
-            .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-            .then((data) => { if (!leaving) setFiles(data.files) }, () => {}) // no list: no @ menu
+          openedCwd = event.cwd
+          loadFiles()
         } else if (event.type === 'ready') {
           setCommands(event.slash_commands ?? [])
           localStorage.setItem(STORED_TERMINAL, JSON.stringify(event.terminal_commands ?? []))
@@ -103,6 +110,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
         } else if (event.type === 'notice') {
           setNotices((list) => [...list, event.text].slice(-MAX_NOTICES))
         } else if (event.type === 'result') {
+          loadFiles() // Claude may have added files
           const total = event.cost_usd
           const cost = typeof total === 'number' && lastTotal !== null ? Math.max(0, total - lastTotal) : null
           if (typeof total === 'number') lastTotal = total

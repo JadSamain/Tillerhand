@@ -402,6 +402,18 @@ def test_list_files_git_respects_gitignore(tmp_path):
     assert list_files(tmp_path, limit=2) == ([".gitignore", "a.py"], True)
 
 
+def test_list_files_keeps_tracked_files_before_untracked_ones(tmp_path):
+    git_init(tmp_path)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("")
+    subprocess.run(["git", "-C", str(tmp_path), "add", "src/a.py"], check=True)
+    (tmp_path / "node_modules").mkdir()
+    for i in range(30):
+        (tmp_path / "node_modules" / f"m{i}.js").write_text("")
+    files, truncated = list_files(tmp_path, limit=10)
+    assert "src/a.py" in files and len(files) == 10 and truncated
+
+
 def test_list_files_without_git_skips_hidden_and_caps(tmp_path):
     for folder in [".hidden", "node_modules", "src"]:
         (tmp_path / folder).mkdir()

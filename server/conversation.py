@@ -390,17 +390,24 @@ def list_files(root: Path, limit: int = MAX_FILES) -> tuple[list[str], bool]:
     repository, what git tracks or would track (.gitignore respected); elsewhere a walk that skips hidden files,
     hidden folders and node_modules."""
     if is_git_repo(root):
-        # Paths are rarely over 256 characters: the cap keeps git from listing a huge untracked tree whole.
-        text, capped = run_git_capped(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-                                      limit=limit * 256)
-        names = text.split("\0")
-        names = sorted(set(names[:-1] if capped else names) - {""})  # a cut last name is dropped
-        return names[:limit], capped or len(names) > limit
+        # Tracked files first, then untracked: a huge untracked tree (node_modules not ignored) must not push the
+        # project's own files out of the list.
+        names, cut = [], False
+        for which in (("--cached",), ("--others", "--exclude-standard")):
+            # Paths are rarely over 256 characters: the cap keeps git from listing a huge tree whole.
+            text, capped = run_git_capped(root, "ls-files", "-z", *which, limit=limit * 256)
+            listed = text.split("\0")
+            listed = listed[:-1] if capped else listed  # a cut last name is dropped
+            fresh, room = sorted({n for n in listed if n} - set(names)), limit - len(names)
+            names += fresh[:room]
+            cut = cut or capped or len(fresh) > room
+        return sorted(names), cut
+    deadline = time.monotonic() + GIT_TIMEOUT
     found = []
     for folder, dirs, files in os.walk(root):  # symlinks to folders are not followed
         depth = len(Path(folder).relative_to(root).parts)
         dirs[:] = [] if depth >= MAX_DEPTH else [d for d in dirs if not d.startswith(".") and d != "node_modules"]
         found += [(Path(folder) / f).relative_to(root).as_posix() for f in files if not f.startswith(".")]
-        if len(found) > limit:
-            break
-    return sorted(found[:limit]), len(found) > limit
+        if len(found) > limit or time.monotonic() > deadline:  # a sparse tree of many folders is not walked forever
+            return sorted(found[:limit]), True
+    return sorted(found), False

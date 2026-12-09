@@ -30,7 +30,7 @@ TILLERHAND_TOKEN="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"  # not tr|head
 export TILLERHAND_TOKEN
 # 127.0.0.1, not localhost: localhost may go to [::1] first, where another account could listen and get the key.
 link="http://127.0.0.1:$port/?token=$TILLERHAND_TOKEN"
-dir="$(umask 077 && mktemp -d)"
+dir="$(umask 077 && mktemp -d "${TMPDIR:-/tmp}/tillerhand.XXXXXX")"  # a template: macOS mktemp ignores TMPDIR without one
 (umask 077 && printf '<!doctype html><meta http-equiv="refresh" content="0; url=%s"><a href="%s">Open Tillerhand</a>\n' "$link" "$link" >"$dir/open.html")
 echo "Tillerhand: $link"
 
