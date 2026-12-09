@@ -100,9 +100,14 @@ const request = (id = 'p1') => ({
 const permission = (id = 'p1', state = 'pending', extra = {}) => ({
   kind: 'permission', id, tool: 'Bash', requestKind: 'tool', summary: 'ls', input: { command: 'ls' },
   title: null, description: null, reason: 'needs approval', blocked_path: null, truncated: [], tool_use_id: `t-${id}`,
-  state, ...extra,
+  session_rules: [], state, ...extra,
 })
 const closed = (id, reason) => ({ type: 'permission_closed', id, reason })
+
+test('a permission request keeps the rules it can be allowed with for the chat', () => {
+  const m = apply(start(), { ...request(), session_rules: ['Bash(npm test:*)'] })
+  assert.deepEqual(m.at(-1).parts[0].session_rules, ['Bash(npm test:*)'])
+})
 
 test('a permission request adds a pending part after the current text', () => {
   const m = apply(start(), { type: 'text', text: 'Let me look' }, request())

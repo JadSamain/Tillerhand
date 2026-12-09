@@ -140,7 +140,8 @@ export default function PermissionCard({ part, onAnswer }) {
       maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} />
   )
 
-  let heading, body, actions
+  const rules = Array.isArray(part.session_rules) ? part.session_rules : []
+  let heading, body, actions, rulesLine
   if (kind === 'question') {
     heading = 'Claude has a question'
     body = <Questions id={part.id} questions={Array.isArray(input.questions) ? input.questions : []} open={open}
@@ -167,10 +168,16 @@ export default function PermissionCard({ part, onAnswer }) {
     actions = (
       <>
         <button type="button" disabled={!allowOk} onClick={() => onAnswer({ allow: true })}>Allow</button>
+        {rules.length > 0 && (
+          <button type="button" disabled={!allowOk} title={`Until this chat ends: ${rules.join(', ')}`}
+            onClick={() => onAnswer({ allow: true, for_session: true })}>Allow for this chat</button>
+        )}
         <button type="button" onClick={deny}>Deny</button>
         {noteField}
       </>
     )
+    // Kept in Claude Code's session only: nothing is written to its settings.
+    rulesLine = rules.length > 0 && <p className="muted">For this chat: <code>{rules.join(', ')}</code></p>
   }
 
   const fields = truncated.join(', ')
@@ -196,6 +203,7 @@ export default function PermissionCard({ part, onAnswer }) {
         )}
         {part.error && <p className="error">{part.error}</p>}
         {open && actions && <div className="actions">{actions}</div>}
+        {open && rulesLine}
       </fieldset>
       {!pending && <p className="outcome">{OUTCOMES[kind][part.state] ?? OTHER_STATES[part.state]}</p>}
     </div>

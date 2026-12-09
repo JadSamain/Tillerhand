@@ -81,6 +81,7 @@ export function applyEvent(messages, event) {
           kind: 'permission', id: event.id, tool: event.tool, requestKind: event.kind, summary: event.summary,
           input: event.input, title: event.title, description: event.description, reason: event.reason,
           blocked_path: event.blocked_path, truncated: event.truncated ?? [], tool_use_id: event.tool_use_id,
+          session_rules: event.session_rules ?? [],
         }
         const early = reply.earlyClosed?.[event.id]
         return { ...reply, parts: [...reply.parts, { ...part, state: early ? closedState(early, part) : 'pending' }] }

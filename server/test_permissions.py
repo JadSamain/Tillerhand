@@ -1,8 +1,9 @@
 import asyncio
 
-from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny, ToolPermissionContext
+from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny, PermissionUpdate, ToolPermissionContext
+from claude_agent_sdk.types import PermissionRuleValue
 
-from permissions import PermissionBroker
+from permissions import PermissionBroker, session_rules
 
 QUESTIONS = [
     {"question": "Tea or coffee?", "header": "Drink", "multiSelect": False,
@@ -233,4 +234,70 @@ def test_allowing_enter_plan_mode_reports_plan_mode():
         await broker.answer({"id": request["id"], "allow": False})
         await task
         assert rec.events.count({"type": "mode_changed", "permission_mode": "plan"}) == 1
+    asyncio.run(run())
+
+
+NPM_TEST = PermissionUpdate(type="addRules", rules=[PermissionRuleValue("Bash", "npm test:*")], behavior="allow",
+                            destination="localSettings")
+
+
+def test_session_rules_keep_allow_rules_and_force_session():
+    s = [NPM_TEST,
+         PermissionUpdate(type="setMode", mode="acceptEdits", destination="session"),
+         PermissionUpdate(type="addRules", rules=[PermissionRuleValue("Bash", "rm:*")], behavior="deny"),
+         PermissionUpdate(type="addDirectories", directories=["/tmp"], destination="session"),
+         PermissionUpdate(type="addRules", rules=[], behavior="allow")]
+    kept = session_rules(s)
+    assert [(u.type, u.destination, u.rules) for u in kept] == [("addRules", "session", [PermissionRuleValue("Bash", "npm test:*")])]
+    assert s[0].destination == "localSettings"  # the CLI's own suggestion is not mutated
+
+
+def test_request_lists_session_rules():
+    async def run():
+        broker, rec = make()
+        web = PermissionUpdate(type="addRules", rules=[PermissionRuleValue("WebSearch")], behavior="allow")
+        _, request = await ask(broker, rec, "Bash", {"command": "npm test"}, ToolPermissionContext(suggestions=[NPM_TEST, web]))
+        assert request["session_rules"] == ["Bash(npm test:*)", "WebSearch"]
+        _, request = await ask(broker, rec, "Bash", {"command": "ls"})
+        assert request["session_rules"] == []
+        await broker.close_all("closed")
+    asyncio.run(run())
+
+
+def test_allow_for_chat_returns_session_updates():
+    async def run():
+        broker, rec = make()
+        context = ToolPermissionContext(suggestions=[NPM_TEST])
+        task, request = await ask(broker, rec, "Bash", {"command": "npm test"}, context)
+        assert await broker.answer({"id": request["id"], "allow": True, "for_session": True}) is None
+        result = await task
+        assert isinstance(result, PermissionResultAllow) and result.updated_input == {"command": "npm test"}
+        assert result.updated_permissions == session_rules([NPM_TEST])
+        assert all(u.destination == "session" for u in result.updated_permissions)
+    asyncio.run(run())
+
+
+def test_allow_for_chat_without_rules_is_refused():
+    async def run():
+        broker, rec = make()
+        context = ToolPermissionContext(suggestions=[PermissionUpdate(type="setMode", mode="acceptEdits")])
+        task, request = await ask(broker, rec, "Bash", {"command": "ls"}, context)
+        for bad in [{"for_session": True}, {"for_session": "yes"}]:
+            assert isinstance(await broker.answer({"id": request["id"], "allow": True, **bad}), str), bad
+        assert await still_pending(task)
+        assert await broker.answer({"id": request["id"], "allow": True, "for_session": False}) is None
+        assert (await task).updated_permissions is None
+    asyncio.run(run())
+
+
+def test_allow_for_chat_refused_for_questions_and_plans():
+    async def run():
+        broker, rec = make()
+        context = ToolPermissionContext(suggestions=[NPM_TEST])
+        for tool, extra in [("AskUserQuestion", {"answers": {"Tea or coffee?": "Tea"}}), ("ExitPlanMode", {"mode": "default"})]:
+            task, request = await ask(broker, rec, tool, {"questions": QUESTIONS, "plan": "x"}, context)
+            answer = {"id": request["id"], "allow": True, "for_session": True, **extra}
+            assert await broker.answer(answer) == "this request cannot be allowed for the whole chat"
+            assert await still_pending(task)
+        await broker.close_all("closed")
     asyncio.run(run())
