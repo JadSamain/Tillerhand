@@ -39,7 +39,8 @@ export default function ProjectPicker({ onPick }) {
           {projects.map((p) => (
             <li key={p.path}>
               <button type="button" onClick={() => onPick(p.path)}>
-                <span>{p.path}</span>
+                {/* Cut at the start, so the folder's own name stays visible; bdi keeps the path left to right. */}
+                <span title={p.path}><bdi>{p.path}</bdi></span>
                 <small>{lastUsed(p.last_used)}</small>
               </button>
             </li>
