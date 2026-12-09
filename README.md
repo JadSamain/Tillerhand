@@ -1,4 +1,7 @@
 # Tillerhand
+
+[![tests](https://github.com/JadSamain/Tillerhand/actions/workflows/tests.yml/badge.svg)](https://github.com/JadSamain/Tillerhand/actions/workflows/tests.yml)
+
 A local, open-source web interface for the Claude Code installed on your machine: your own `claude`, its sign-in, your settings, permission rules, hooks, plugins and MCP servers, your projects. Independent project, not affiliated with Anthropic.
 
 ## Requirements
@@ -7,6 +10,12 @@ A local, open-source web interface for the Claude Code installed on your machine
 - [`uv`](https://docs.astral.sh/uv/)
 - Node.js 20 or later
 
+## Install
+
+```sh
+git clone https://github.com/JadSamain/Tillerhand && cd Tillerhand && ./tillerhand
+```
+
 ## Run
 
 ```sh
@@ -14,6 +23,19 @@ A local, open-source web interface for the Claude Code installed on your machine
 ```
 
 It builds the interface when needed, starts the server on http://localhost:8787 (this machine only) and opens it in your browser. Pick a folder, then chat. Stop with Ctrl+C.
+
+The terminal prints a link with this launch's secret key (`Tillerhand: http://localhost:8787/?token=…`): open it to get in, or to reopen a closed tab. If the page opens in an editor instead of a browser, paste that link into your browser.
+
+- `TILLERHAND_PORT=8790 ./tillerhand` uses another port.
+- `TILLERHAND_NO_BROWSER=1 ./tillerhand` only prints the link.
+
+## Screenshots
+
+![A conversation](docs/screenshots/conversation.png)
+
+![A permission request](docs/screenshots/permission.png)
+
+![Files changed, with their diff](docs/screenshots/files-changed.png)
 
 In a conversation:
 
@@ -33,6 +55,7 @@ In a conversation:
 - Typing `/` lists the conversation's commands and skills: arrows to choose, Enter or Tab to complete.
 
 - Tillerhand drives your own `claude` with your own settings and sign-in. It installs nothing and never touches your credentials.
+- Each launch makes a secret key, so other accounts on this machine cannot use Tillerhand: only a browser that opened the printed link gets in, until Tillerhand stops. The key never appears on a command line.
 - Opening a folder you have not trusted in Claude Code asks you to confirm first, like the CLI's trust dialog: a folder's settings can run hooks and pre-approve actions. Tillerhand does not record your answer.
 - If your default permission mode is `bypassPermissions` (or any mode other than default, `acceptEdits` and `plan`), Tillerhand does not honour it and starts in normal mode.
 - "Always allow" is not offered: Tillerhand never writes to your Claude Code settings.
@@ -44,4 +67,4 @@ cd server && uv run pytest -q
 cd web && npm test
 ```
 
-See [ROADMAP.md](ROADMAP.md) for what comes next.
+See [CONTRIBUTING.md](CONTRIBUTING.md) to contribute and [ROADMAP.md](ROADMAP.md) for what comes next.

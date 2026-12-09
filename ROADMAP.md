@@ -96,5 +96,8 @@ ton accord donné dans l'interface.
 - Installation en une commande, documentée dans le README (prérequis : Claude Code, Python,
   Node).
 - Tests lancés automatiquement sur GitHub (CI).
+- Clé secrète par lancement : les autres comptes de la machine ne peuvent pas utiliser
+  Tillerhand (la clé n'apparaît dans aucune ligne de commande).
 - Captures d'écran, mention « non affilié à Anthropic », guide de contribution.
-- Première version publiée (tag `v0.1.0`).
+- Première version publiée (tag `v0.5.0` : les tags `v0.1` à `v0.4` marquent déjà les
+  étapes 1 à 4, un `v0.1.0` passerait avant eux).
