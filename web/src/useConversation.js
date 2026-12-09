@@ -1,8 +1,21 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { withoutTerminal } from './commands.js'
 import { addUserMessage, answerPermission, applyEvent, isTurnOver } from './events.js'
 import { closedMessage, loadError } from './launch.js'
 
 const MAX_NOTICES = 200
+const STORED_TERMINAL = 'tillerhand.terminalCommands'
+
+// Claude Code names its terminal-only commands only with the first reply: the list seen last time is used before
+// that. So the very first conversation in a browser can still offer them until its first reply.
+function savedTerminalCommands() {
+  try {
+    const list = JSON.parse(localStorage.getItem(STORED_TERMINAL))
+    return Array.isArray(list) ? list.filter((c) => typeof c === 'string') : []
+  } catch {
+    return []
+  }
+}
 
 // One WebSocket per conversation; the UI only knows the JSON event protocol, never SDK types.
 // With resumeId, the past conversation is loaded first, then continued. model and effort ('' = the user's default)
@@ -59,7 +72,8 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
         if (event.type === 'started') {
           started = true
           setInfo(event)
-          setCommands(event.slash_commands ?? []) // ready's list replaces it with the first reply
+          // ready's list replaces it with the first reply
+          setCommands(withoutTerminal(event.slash_commands ?? [], savedTerminalCommands()))
           setModeState(event.permission_mode)
           setStatus('idle')
           fetch(`/api/files?cwd=${encodeURIComponent(event.cwd)}`)
@@ -67,6 +81,7 @@ export function useConversation(cwd, resumeId, { model, effort } = {}) {
             .then((data) => { if (!leaving) setFiles(data.files) }, () => {}) // no list: no @ menu
         } else if (event.type === 'ready') {
           setCommands(event.slash_commands ?? [])
+          localStorage.setItem(STORED_TERMINAL, JSON.stringify(event.terminal_commands ?? []))
         } else if (event.type === 'mode_changed') {
           setModeState(event.permission_mode)
         } else if (event.type === 'untrusted') {

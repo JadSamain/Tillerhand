@@ -119,13 +119,18 @@ def test_text_delta_becomes_text_event():
 
 def test_init_becomes_ready_event():
     m = SystemMessage(subtype="init", data={"session_id": "s1", "slash_commands": ["review"]})
-    assert to_events(m) == [{"type": "ready", "session_id": "s1", "slash_commands": ["review"]}]
+    assert to_events(m) == [{"type": "ready", "session_id": "s1", "slash_commands": ["review"], "terminal_commands": []}]
 
 
 def test_ready_leaves_out_terminal_commands():
     m = SystemMessage(subtype="init", data={"session_id": "s1", "slash_commands": ["review", "clear", "my-skill", "__internal"],
                                             "terminal_slash_commands": ["clear"]})
     assert to_events(m)[0]["slash_commands"] == ["review", "my-skill"]
+
+
+def test_ready_lists_terminal_commands():
+    m = SystemMessage(subtype="init", data={"session_id": "s1", "slash_commands": ["exit"], "terminal_slash_commands": ["exit"]})
+    assert to_events(m)[0]["terminal_commands"] == ["exit"]
 
 
 def test_init_reports_an_allowed_permission_mode():

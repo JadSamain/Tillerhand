@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { completeCommand, matchCommands } from './commands.js'
+import { completeCommand, matchCommands, withoutTerminal } from './commands.js'
 
 const commands = ['review', 'release', 'compact']
 
@@ -23,4 +23,8 @@ test('matchCommands shows at most 8', () => {
 
 test('completeCommand', () => {
   assert.equal(completeCommand('review'), '/review ')
+})
+
+test('withoutTerminal drops terminal-only commands, with or without their /', () => {
+  assert.deepEqual(withoutTerminal(['review', 'exit', '/config'], ['exit', 'config']), ['review'])
 })

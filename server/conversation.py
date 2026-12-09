@@ -229,7 +229,8 @@ def to_events(message) -> list[dict]:
             # Commands that only work in the terminal UI, and internal ones ("__name"), are not offered.
             terminal = message.data.get("terminal_slash_commands") or []
             commands = [c for c in message.data.get("slash_commands") or [] if c not in terminal and not str(c).startswith("__")]
-            events = [{"type": "ready", "session_id": message.data.get("session_id"), "slash_commands": commands}]
+            events = [{"type": "ready", "session_id": message.data.get("session_id"), "slash_commands": commands,
+                       "terminal_commands": [c for c in terminal if isinstance(c, str)]}]
             mode = message.data.get("permissionMode")
             if isinstance(mode, str) and mode in ALLOWED_MODES:
                 events.append({"type": "mode_changed", "permission_mode": mode})

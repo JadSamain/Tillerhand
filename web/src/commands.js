@@ -6,3 +6,10 @@ export function matchCommands(commands, input) {
 }
 
 export const completeCommand = (name) => `/${name} `
+
+// Commands that only work in Claude Code's terminal UI; names with or without their /.
+export function withoutTerminal(commands, terminal) {
+  const bare = (c) => c.replace(/^\//, '')
+  const hidden = new Set(terminal.map(bare))
+  return commands.filter((c) => !hidden.has(bare(c)))
+}
