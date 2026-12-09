@@ -17,7 +17,7 @@ cd web && npm ci && npm run build
 cd server && uv run uvicorn main:app --host 127.0.0.1 --port 8787
 ```
 
-Without `TILLERHAND_TOKEN` the server makes its own launch key and prints `Tillerhand: open /?token=<key> on this server's address`: open `http://localhost:8787/?token=<key>`.
+Without `TILLERHAND_TOKEN` the server makes its own launch key and prints `Tillerhand: open /?token=<key> on this server's address`: open `http://127.0.0.1:8787/?token=<key>`.
 
 ## Test
 

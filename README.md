@@ -22,20 +22,12 @@ git clone https://github.com/JadSamain/Tillerhand && cd Tillerhand && ./tillerha
 ./tillerhand
 ```
 
-It builds the interface when needed, starts the server on http://localhost:8787 (this machine only) and opens it in your browser. Pick a folder, then chat. Stop with Ctrl+C.
+It builds the interface when needed, starts the server on http://127.0.0.1:8787 (this machine only) and opens it in your browser. Pick a folder, then chat. Stop with Ctrl+C.
 
-The terminal prints a link with this launch's secret key (`Tillerhand: http://localhost:8787/?token=…`): open it to get in, or to reopen a closed tab. If the page opens in an editor instead of a browser, paste that link into your browser.
+The terminal prints a link with this launch's secret key (`Tillerhand: http://127.0.0.1:8787/?token=…`): open it to get in, or to reopen a closed tab. It is the reliable way in: if the page opens in an editor, or the browser shows "file not found" (as a snap or Flatpak browser on Linux can, since it cannot read the launcher's temporary file), paste that link into your browser.
 
 - `TILLERHAND_PORT=8790 ./tillerhand` uses another port.
 - `TILLERHAND_NO_BROWSER=1 ./tillerhand` only prints the link.
-
-## Screenshots
-
-![A conversation](docs/screenshots/conversation.png)
-
-![A permission request](docs/screenshots/permission.png)
-
-![Files changed, with their diff](docs/screenshots/files-changed.png)
 
 In a conversation:
 
@@ -56,9 +48,18 @@ In a conversation:
 
 - Tillerhand drives your own `claude` with your own settings and sign-in. It installs nothing and never touches your credentials.
 - Each launch makes a secret key, so other accounts on this machine cannot use Tillerhand: only a browser that opened the printed link gets in, until Tillerhand stops. The key never appears on a command line.
+- Browsers send a host's cookies to all its ports: while Tillerhand runs, other services you open on 127.0.0.1 also receive the cookie that holds the key.
 - Opening a folder you have not trusted in Claude Code asks you to confirm first, like the CLI's trust dialog: a folder's settings can run hooks and pre-approve actions. Tillerhand does not record your answer.
 - If your default permission mode is `bypassPermissions` (or any mode other than default, `acceptEdits` and `plan`), Tillerhand does not honour it and starts in normal mode.
 - "Always allow" is not offered: Tillerhand never writes to your Claude Code settings.
+
+## Screenshots
+
+![A conversation](docs/screenshots/conversation.png)
+
+![A permission request](docs/screenshots/permission.png)
+
+![Files changed, with their diff](docs/screenshots/files-changed.png)
 
 ## Test
 
