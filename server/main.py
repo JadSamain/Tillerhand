@@ -30,8 +30,10 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "web" / "dist"
 # Folders with a started conversation now, and how many. /api/diff runs git, and a repository's config can make git
 # run programs (clean filters): only in a folder the user opened, and so trusted, where Claude Code runs git anyway.
 OPEN_FOLDERS: Counter[Path] = Counter()
-# ./tillerhand passes the launch key in the environment, never on a command line where `ps` would show it.
-LAUNCH_KEY = os.environ.get("TILLERHAND_TOKEN") or secrets.token_hex(32)
+# ./tillerhand passes the launch key in the environment, never on a command line where `ps` would show it. Taken out
+# once read: claude, and the commands, hooks and MCP servers it runs, inherit this environment.
+GIVEN_KEY = os.environ.pop("TILLERHAND_TOKEN", "")
+LAUNCH_KEY = GIVEN_KEY or secrets.token_hex(32)
 
 
 @asynccontextmanager
@@ -40,7 +42,7 @@ async def lifespan(_app):
     CLAUDE_PATH = shutil.which("claude")
     if CLAUDE_PATH is None:
         raise RuntimeError("claude not found in PATH. Install Claude Code first.")
-    if not os.environ.get("TILLERHAND_TOKEN"):
+    if not GIVEN_KEY:
         print(f"Tillerhand: open /?token={LAUNCH_KEY} on this server's address", flush=True)
     yield
 

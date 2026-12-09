@@ -1,7 +1,9 @@
 import asyncio
 import base64
 import json
+import os
 import subprocess
+import sys
 import time
 
 import pytest
@@ -186,6 +188,12 @@ def test_requests_without_the_key_are_refused(fake):
 
 # The launcher opens the link from a file:// page, so the browser calls the navigation cross-site.
 PAGE = {"sec-fetch-mode": "navigate", "sec-fetch-dest": "document"}
+
+
+def test_the_key_is_not_passed_on_to_claude():
+    # claude, and the commands, hooks and MCP servers it runs, inherit the server's environment.
+    check = "import os, main; assert main.LAUNCH_KEY == 'x' * 64 and 'TILLERHAND_TOKEN' not in os.environ"
+    subprocess.run([sys.executable, "-c", check], env={**os.environ, "TILLERHAND_TOKEN": "x" * 64}, check=True)
 
 
 @pytest.mark.parametrize("headers", [{}, {**PAGE, "sec-fetch-site": "cross-site"}, {**PAGE, "sec-fetch-site": "none"}])
