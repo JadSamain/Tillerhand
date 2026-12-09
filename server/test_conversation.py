@@ -410,3 +410,24 @@ def test_list_files_without_git_skips_hidden_and_caps(tmp_path):
     assert not any(f.startswith((".", "node_modules/")) for f in files)
     files, truncated = list_files(tmp_path)
     assert len(files) == 30 and not truncated and "src/f1.txt" in files
+
+
+def test_history_shows_attached_text_files_by_name():
+    text = build_user_message("look", [{"type": "text", "name": "a&b.txt", "text": "x\ny"},
+                                       {"type": "text", "name": "empty.txt", "text": ""}])["message"]["content"][0]["text"]
+    assert history_parts([session_message("user", [{"type": "text", "text": text}])]) == [{"role": "You", "parts": [
+        {"kind": "text", "text": "look"}, {"kind": "file", "name": "a&b.txt"}, {"kind": "file", "name": "empty.txt"}]}]
+
+
+def test_history_shows_images_as_files():
+    image_block = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": PNG}}
+    assert history_parts([session_message("user", [{"type": "text", "text": "see"}, image_block]),
+                          session_message("user", [image_block])]) == [
+        {"role": "You", "parts": [{"kind": "text", "text": "see"}, {"kind": "file", "name": "image"}]},
+        {"role": "You", "parts": [{"kind": "file", "name": "image"}]},
+    ]
+
+
+def test_history_keeps_text_that_only_mentions_attached_file():
+    text = 'use <attached_file name="x"> tags'
+    assert history_parts([session_message("user", text)]) == [{"role": "You", "parts": [{"kind": "text", "text": text}]}]

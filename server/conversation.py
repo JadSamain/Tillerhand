@@ -5,6 +5,7 @@ import codecs
 import html
 import json
 import os
+import re
 import selectors
 import subprocess
 import sys
@@ -263,6 +264,17 @@ def to_events(message) -> list[dict]:
 HIDDEN_USER_TEXT = ("<command-", "<local-command-", "This session is being continued from a previous conversation")
 # The marker Claude Code saves as a user message when a turn is stopped.
 INTERRUPTED = "[Request interrupted by user"
+# Exactly what build_user_message writes for a text file, so a message that only mentions the tag stays as typed.
+ATTACHED_FILE = re.compile(r'\n*<attached_file name="([^"]*)">\n.*?\n</attached_file>', re.S)
+
+
+def user_parts(texts: list[str], blocks: list[dict]) -> list[dict]:
+    """A user message as typed: its text, then its attachments by name (text files, then images)."""
+    text = "\n".join(texts)
+    names = [html.unescape(name) for name in ATTACHED_FILE.findall(text)]
+    text = ATTACHED_FILE.sub("", text).strip()
+    names += ["image" for b in blocks if b.get("type") == "image"]
+    return ([{"kind": "text", "text": text}] if text else []) + [{"kind": "file", "name": n} for n in names]
 
 
 def history_parts(messages) -> list[dict]:
@@ -290,8 +302,8 @@ def history_parts(messages) -> list[dict]:
             if texts and texts[0].startswith(INTERRUPTED):
                 claude_parts()
                 entries[-1]["stopped"] = True
-            elif texts:
-                entries.append({"role": "You", "parts": [{"kind": "text", "text": "\n".join(texts)}]})
+            elif parts := user_parts(texts, blocks):
+                entries.append({"role": "You", "parts": parts})
         elif m.type == "assistant":
             for b in blocks:
                 if b.get("type") == "text" and isinstance(b.get("text"), str):
